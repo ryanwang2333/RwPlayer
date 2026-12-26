@@ -58,6 +58,7 @@ import io.github.ryanwang2333.rw_player.ui.components.RwBadgeTone
 import io.github.ryanwang2333.rw_player.ui.components.RwMetaBadge
 import io.github.ryanwang2333.rw_player.ui.components.RwTvButton
 import io.github.ryanwang2333.rw_player.ui.components.RwTvButtonStyle
+import io.github.ryanwang2333.rw_player.ui.components.RwTvFocusTokens
 import io.github.ryanwang2333.rw_player.ui.components.RwTvListRowSurface
 import io.github.ryanwang2333.rw_player.ui.focus.ProvideRwTvPivotScroll
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
@@ -310,7 +311,6 @@ fun MusicScreen(
                         RwTvListRowSurface(
                             onClick = { onPlayTrackAt(idx) },
                             selected = isCurrent,
-                            selectedContainerColor = RwTvColors.SurfaceHigh,
                             shape = RoundedCornerShape(RwTvRadii.MD.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -348,7 +348,6 @@ fun MusicScreen(
                                 ) {
                                     Text(
                                         text = (idx + 1).toString().padStart(2, '0'),
-                                        color = if (isCurrent) RwTvColors.Primary else RwTvColors.TextMuted,
                                         fontSize = 12.sp,
                                         style = tabularTextStyle(if (isCurrent) FontWeight.SemiBold else FontWeight.Normal),
                                     )
@@ -360,7 +359,6 @@ fun MusicScreen(
                                 ) {
                                     Text(
                                         text = track.title,
-                                        color = if (isCurrent) RwTvColors.Primary else RwTvColors.OnSurface,
                                         fontSize = 14.sp,
                                         fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                                         maxLines = 1,
@@ -369,7 +367,6 @@ fun MusicScreen(
                                     val parent = track.filePath.substringBeforeLast('/').ifBlank { "/" }
                                     Text(
                                         text = parent,
-                                        color = RwTvColors.TextMuted,
                                         fontSize = 11.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -388,7 +385,6 @@ fun MusicScreen(
                                 ) {
                                     Text(
                                         text = sizeStr.ifEmpty { "-" },
-                                        color = RwTvColors.TextMuted,
                                         fontSize = 12.sp,
                                         style = tabularTextStyle(FontWeight.Normal),
                                     )

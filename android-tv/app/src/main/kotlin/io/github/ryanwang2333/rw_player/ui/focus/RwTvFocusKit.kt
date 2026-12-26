@@ -328,7 +328,7 @@ fun RwTvInfoCard(
             .border(
                 border = BorderStroke(
                     width = if (focused) 2.dp else 1.dp,
-                    color = if (focused) Color(0xFF60A5FA) else borderColor,
+                    color = if (focused) Color.White else borderColor,
                 ),
                 shape = shape,
             )

@@ -68,6 +68,7 @@ import io.github.ryanwang2333.rw_player.ui.components.RwTvButton
 import io.github.ryanwang2333.rw_player.ui.components.RwTvButtonStyle
 import io.github.ryanwang2333.rw_player.ui.components.RwTvCardSurface
 import io.github.ryanwang2333.rw_player.ui.components.RwTvChip
+import io.github.ryanwang2333.rw_player.ui.components.RwTvFocusTokens
 import io.github.ryanwang2333.rw_player.ui.focus.ProvideRwTvPivotScroll
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
 import io.github.ryanwang2333.rw_player.ui.image.RwBackdropImage
@@ -595,7 +596,8 @@ private fun EpisodeGridTile(
     RwTvCardSurface(
         onClick = onClick,
         shape = RoundedCornerShape(RwTvRadii.BASE.dp),
-        containerColor = RwTvColors.SurfaceHigh.copy(alpha = 0.56f),
+        containerColor = RwTvFocusTokens.REST_BG,
+        invertOnFocus = true,
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp),
@@ -604,7 +606,6 @@ private fun EpisodeGridTile(
             Text(
                 text = displayNumber.toString(),
                 fontSize = 14.sp,
-                color = RwTvColors.OnSurface,
                 style = tabularTextStyle(FontWeight.Medium),
                 maxLines = 1,
                 modifier = Modifier.align(Alignment.Center),
@@ -612,7 +613,6 @@ private fun EpisodeGridTile(
             if (!qualityBadge.isNullOrBlank()) {
                 Text(
                     text = qualityBadge,
-                    color = RwTvColors.TextMuted,
                     fontSize = 8.sp,
                     maxLines = 1,
                     modifier = Modifier

@@ -28,34 +28,42 @@ import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 import io.github.ryanwang2333.rw_player.ui.theme.RwTvRadii
 
 /**
- * 全站唯一聚焦与交互语法（单一真相来源，对齐 Google Android TV JetStream / tv-material 规范）：
+ * 全站唯一聚焦与交互语法（1:1 对齐播放器 `PlaybackIconPillButton` 实测方案）：
  *
- * - **唯一聚焦环**：`2.dp` 纯白 `#FFFFFF`（严禁各页面私自混用蓝紫框、`2.5.dp` 粗框或彩色反转底）；
- * - **唯一静态边框**：`1.dp` `RwTvColors.RimBorder`（`rgba(255,255,255,0.10)`）；
- * - **唯一缩放梯度**：卡片 `1.04f`、按钮/胶囊 `1.03f`、列表行/侧边栏 `1.00f`（不膨胀顶边）；
- * - **唯一激活态**：主按钮/选中胶囊统一为 `#E1E2ED` 白底 + `#12141E` 深炭字；列表行/侧边栏选中态统一为 `#282A32` 柔和底。
+ * - **常态**：半透明深炭黑底 `0xB3191B23` + `1.dp` `0x26FFFFFF` 细描边 + `#E1E2ED` 字；
+ * - **激活 / 选中态**：柔和雾蓝半透明底 `#B4C5FF @ 22%` + `1.dp` `#B4C5FF @ 55%` 细描边 + `#E1E2ED` 字；
+ * - **聚焦态（全站唯一）**：冷银灰实心底 `#C3C6D7` + 深炭黑字 `#0C0E16` + `2.dp` 纯白框 `Color.White`；
+ * - 卡片（海报卡）：聚焦 `2.dp` 纯白框 + `1.04f` 缩放。
  */
 object RwTvFocusTokens {
-    val FOCUS_BORDER_WIDTH: Dp = 2.dp
-    /** 全站唯一高对比聚焦环：与深炭黑底、彩色海报、纯白主按钮/选中胶囊均形成清晰反差，绝不撞色消失。 */
-    val FOCUS_BORDER_COLOR: Color = Color(0xFF60A5FA)
-    val FOCUS_BORDER_INSET: Dp = (-3).dp
-    val REST_BORDER_WIDTH: Dp = 1.dp
-    val REST_BORDER_COLOR: Color = RwTvColors.RimBorder
+    val REST_BG: Color = Color(0xB3191B23)
+    val REST_BORDER: Color = Color(0x26FFFFFF)
+    val REST_INK: Color = RwTvColors.OnSurface // #E1E2ED
 
+    val ACTIVE_ACCENT: Color = RwTvColors.Primary // #B4C5FF
+    val ACTIVE_BG: Color = ACTIVE_ACCENT.copy(alpha = 0.22f)
+    val ACTIVE_BORDER: Color = ACTIVE_ACCENT.copy(alpha = 0.55f)
+
+    val FOCUSED_BG: Color = RwTvColors.OnSurfaceVariant // #C3C6D7（同播放器「音轨」聚焦底）
+    val FOCUSED_INK: Color = RwTvColors.SurfaceLowest // #0C0E16
+    val FOCUSED_BORDER: Color = Color.White
+
+    val FOCUS_BORDER_WIDTH: Dp = 2.dp
+    val REST_BORDER_WIDTH: Dp = 1.dp
+
+    const val SCALE_CONTROL = 1.05f
     const val SCALE_CARD = 1.04f
-    const val SCALE_CONTROL = 1.03f
     const val SCALE_ROW = 1.00f
 }
 
 enum class RwTvButtonStyle {
-    /** 主要操作：白底深字（每块区域最多 1 个）。 */
+    /** 主要操作（同播放器播放中「暂停」激活态）：柔和雾蓝半透明底 + 柔蓝细框。 */
     PRIMARY,
 
-    /** 次要操作：深炭底 + 微暗描边 + 白字。 */
+    /** 次要操作（同播放器「音轨/字幕/统计」常态）：深炭半透明底 + 微白细框。 */
     SECONDARY,
 
-    /** 危险操作（清空/停止等）：深炭底 + 柔和红字，聚焦仍遵循唯一白框。 */
+    /** 危险操作（清空/停止等）：柔和红底边提示，聚焦仍严格统一冷银灰 + 白框。 */
     DESTRUCTIVE,
 }
 
@@ -68,62 +76,52 @@ fun RwTvButton(
     style: RwTvButtonStyle = RwTvButtonStyle.SECONDARY,
     enabled: Boolean = true,
 ) {
-    val bg: Color
-    val fg: Color
-    val restBorderColor: Color
-    when (style) {
-        RwTvButtonStyle.PRIMARY -> {
-            bg = RwTvColors.InverseSurface
-            fg = RwTvColors.CinemaStageBg
-            restBorderColor = Color.Transparent
-        }
-        RwTvButtonStyle.SECONDARY -> {
-            bg = RwTvColors.SurfaceHigh.copy(alpha = 0.85f)
-            fg = RwTvColors.OnSurface
-            restBorderColor = RwTvColors.RimBorderStrong
-        }
-        RwTvButtonStyle.DESTRUCTIVE -> {
-            bg = RwTvColors.SurfaceHigh.copy(alpha = 0.85f)
-            fg = RwTvColors.Error
-            restBorderColor = RwTvColors.ErrorStrong.copy(alpha = 0.35f)
-        }
+    val bg = when (style) {
+        RwTvButtonStyle.PRIMARY -> RwTvFocusTokens.ACTIVE_BG
+        RwTvButtonStyle.SECONDARY -> RwTvFocusTokens.REST_BG
+        RwTvButtonStyle.DESTRUCTIVE -> RwTvColors.ErrorStrong.copy(alpha = 0.16f)
+    }
+    val restBorderColor = when (style) {
+        RwTvButtonStyle.PRIMARY -> RwTvFocusTokens.ACTIVE_BORDER
+        RwTvButtonStyle.SECONDARY -> RwTvFocusTokens.REST_BORDER
+        RwTvButtonStyle.DESTRUCTIVE -> RwTvColors.ErrorStrong.copy(alpha = 0.45f)
+    }
+    val fg = when (style) {
+        RwTvButtonStyle.DESTRUCTIVE -> RwTvColors.Error
+        else -> RwTvFocusTokens.REST_INK
     }
 
     val shape = RoundedCornerShape(RwTvRadii.PILL.dp)
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(34.dp),
+        modifier = modifier.height(36.dp),
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = bg,
-            focusedContainerColor = bg,
+            focusedContainerColor = RwTvFocusTokens.FOCUSED_BG,
             contentColor = fg,
-            focusedContentColor = fg,
+            focusedContentColor = RwTvFocusTokens.FOCUSED_INK,
             disabledContainerColor = RwTvColors.SurfaceLow,
             disabledContentColor = RwTvColors.TextMuted,
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(border = BorderStroke(RwTvFocusTokens.REST_BORDER_WIDTH, restBorderColor), shape = shape),
-            focusedBorder = Border(
-                border = BorderStroke(RwTvFocusTokens.FOCUS_BORDER_WIDTH, RwTvFocusTokens.FOCUS_BORDER_COLOR),
-                inset = RwTvFocusTokens.FOCUS_BORDER_INSET,
-                shape = shape,
-            ),
+            focusedBorder = Border(border = BorderStroke(RwTvFocusTokens.FOCUS_BORDER_WIDTH, RwTvFocusTokens.FOCUSED_BORDER), shape = shape),
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = RwTvFocusTokens.SCALE_CONTROL),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = label,
-                fontSize = 12.5.sp,
-                fontWeight = if (style == RwTvButtonStyle.PRIMARY) FontWeight.SemiBold else FontWeight.Medium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -132,7 +130,7 @@ fun RwTvButton(
 }
 
 /**
- * 全站唯一筛选 / 选季 / 分段胶囊（去除地区分段器套壳等异类样式）。
+ * 全站唯一筛选 / 选季 / 分段胶囊（1:1 对齐播放器 `PlaybackIconPillButton`）。
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -142,29 +140,23 @@ fun RwTvChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bg = if (selected) RwTvColors.InverseSurface else RwTvColors.SurfaceHigh.copy(alpha = 0.65f)
-    val fg = if (selected) RwTvColors.CinemaStageBg else RwTvColors.OnSurfaceVariant
-    val focusedFg = if (selected) RwTvColors.CinemaStageBg else Color.White
-    val restBorder = if (selected) Color.Transparent else RwTvFocusTokens.REST_BORDER_COLOR
+    val bg = if (selected) RwTvFocusTokens.ACTIVE_BG else RwTvFocusTokens.REST_BG
+    val restBorder = if (selected) RwTvFocusTokens.ACTIVE_BORDER else RwTvFocusTokens.REST_BORDER
     val shape = RoundedCornerShape(RwTvRadii.PILL.dp)
 
     Surface(
         onClick = onClick,
-        modifier = modifier.height(30.dp),
+        modifier = modifier.height(32.dp),
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = bg,
-            focusedContainerColor = bg,
-            contentColor = fg,
-            focusedContentColor = focusedFg,
+            focusedContainerColor = RwTvFocusTokens.FOCUSED_BG,
+            contentColor = RwTvFocusTokens.REST_INK,
+            focusedContentColor = RwTvFocusTokens.FOCUSED_INK,
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(border = BorderStroke(RwTvFocusTokens.REST_BORDER_WIDTH, restBorder), shape = shape),
-            focusedBorder = Border(
-                border = BorderStroke(RwTvFocusTokens.FOCUS_BORDER_WIDTH, RwTvFocusTokens.FOCUS_BORDER_COLOR),
-                inset = RwTvFocusTokens.FOCUS_BORDER_INSET,
-                shape = shape,
-            ),
+            focusedBorder = Border(border = BorderStroke(RwTvFocusTokens.FOCUS_BORDER_WIDTH, RwTvFocusTokens.FOCUSED_BORDER), shape = shape),
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = RwTvFocusTokens.SCALE_CONTROL),
     ) {
@@ -176,8 +168,8 @@ fun RwTvChip(
         ) {
             Text(
                 text = label,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
             )
         }
@@ -186,6 +178,8 @@ fun RwTvChip(
 
 /**
  * 全站唯一卡片交互容器（2:3 海报卡 / 紧凑分集方格共用）。
+ * 分集方格（`invertOnFocus = true`）聚焦时同按钮一样反转为冷银灰 `#C3C6D7` + 深黑字 + `2.dp` 白框；
+ * 海报卡（`invertOnFocus = false`）保留原图不被蒙灰，仅亮起 `2.dp` 纯白框 + `1.04f` 缩放。
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -193,7 +187,8 @@ fun RwTvCardSurface(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(RwTvRadii.LG.dp),
-    containerColor: Color = RwTvColors.SurfaceLow,
+    containerColor: Color = RwTvFocusTokens.REST_BG,
+    invertOnFocus: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Surface(
@@ -202,21 +197,22 @@ fun RwTvCardSurface(
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = containerColor,
-            focusedContainerColor = containerColor,
-            contentColor = RwTvColors.OnSurface,
-            focusedContentColor = Color.White,
+            focusedContainerColor = if (invertOnFocus) RwTvFocusTokens.FOCUSED_BG else containerColor,
+            contentColor = RwTvFocusTokens.REST_INK,
+            focusedContentColor = if (invertOnFocus) RwTvFocusTokens.FOCUSED_INK else Color.White,
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(border = BorderStroke(RwTvFocusTokens.REST_BORDER_WIDTH, RwTvFocusTokens.REST_BORDER_COLOR), shape = shape),
-            focusedBorder = Border(border = BorderStroke(RwTvFocusTokens.FOCUS_BORDER_WIDTH, RwTvFocusTokens.FOCUS_BORDER_COLOR), shape = shape),
+            border = Border(border = BorderStroke(RwTvFocusTokens.REST_BORDER_WIDTH, RwTvFocusTokens.REST_BORDER), shape = shape),
+            focusedBorder = Border(border = BorderStroke(RwTvFocusTokens.FOCUS_BORDER_WIDTH, RwTvFocusTokens.FOCUSED_BORDER), shape = shape),
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = RwTvFocusTokens.SCALE_CARD),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = if (invertOnFocus) RwTvFocusTokens.SCALE_CONTROL else RwTvFocusTokens.SCALE_CARD),
         content = content,
     )
 }
 
 /**
- * 全站唯一列表行容器（侧边栏项 / 音乐曲目行 / 设置输入框行共用：零缩放防顶边，统一 `2.dp` 白框）。
+ * 全站唯一列表行容器（侧边栏项 / 音乐曲目行 / 设置输入框行共用）：
+ * 选中态柔雾蓝 `#B4C5FF @ 22%` + `55%` 柔蓝细框；聚焦态反转为冷银灰 `#C3C6D7` + 深炭黑字 `#0C0E16` + `2.dp` 白框。
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -225,13 +221,13 @@ fun RwTvListRowSurface(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     unselectedContainerColor: Color = Color.Transparent,
-    selectedContainerColor: Color = RwTvColors.SurfaceHigh,
-    shape: Shape = RoundedCornerShape(RwTvRadii.MD.dp),
+    selectedContainerColor: Color = RwTvFocusTokens.ACTIVE_BG,
+    selectedBorderColor: Color = RwTvFocusTokens.ACTIVE_BORDER,
+    shape: Shape = RoundedCornerShape(RwTvRadii.PILL.dp),
     content: @Composable BoxScope.() -> Unit,
 ) {
     val bg = if (selected) selectedContainerColor else unselectedContainerColor
-    val fg = if (selected) Color.White else RwTvColors.OnSurfaceVariant
-    val restBorder = if (selected) RwTvFocusTokens.REST_BORDER_COLOR else Color.Transparent
+    val restBorder = if (selected) selectedBorderColor else Color.Transparent
 
     Surface(
         onClick = onClick,
@@ -239,17 +235,13 @@ fun RwTvListRowSurface(
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = bg,
-            focusedContainerColor = if (selected) RwTvColors.SurfaceHigh else RwTvColors.SurfaceHigh.copy(alpha = 0.55f),
-            contentColor = fg,
-            focusedContentColor = Color.White,
+            focusedContainerColor = RwTvFocusTokens.FOCUSED_BG,
+            contentColor = RwTvFocusTokens.REST_INK,
+            focusedContentColor = RwTvFocusTokens.FOCUSED_INK,
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(border = BorderStroke(RwTvFocusTokens.REST_BORDER_WIDTH, restBorder), shape = shape),
-            focusedBorder = Border(
-                border = BorderStroke(RwTvFocusTokens.FOCUS_BORDER_WIDTH, RwTvFocusTokens.FOCUS_BORDER_COLOR),
-                inset = RwTvFocusTokens.FOCUS_BORDER_INSET,
-                shape = shape,
-            ),
+            focusedBorder = Border(border = BorderStroke(RwTvFocusTokens.FOCUS_BORDER_WIDTH, RwTvFocusTokens.FOCUSED_BORDER), shape = shape),
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = RwTvFocusTokens.SCALE_ROW),
         content = content,

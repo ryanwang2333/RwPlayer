@@ -223,7 +223,8 @@ fun RwTvTextField(
         RwTvListRowSurface(
             onClick = { openDialog() },
             selected = true,
-            selectedContainerColor = DefaultFieldBg,
+            selectedContainerColor = RwTvFocusTokens.REST_BG,
+            selectedBorderColor = RwTvFocusTokens.REST_BORDER,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -250,7 +251,6 @@ fun RwTvTextField(
             ) {
                 Text(
                     text = if (displayValue.isNotEmpty()) displayValue else placeholder,
-                    color = if (displayValue.isEmpty()) RwTvColors.TextMuted else DefaultTextPrimary,
                     fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

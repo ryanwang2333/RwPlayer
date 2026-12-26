@@ -46,6 +46,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import io.github.ryanwang2333.rw_player.ui.components.RwTvListRowSurface
 import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
@@ -212,7 +213,7 @@ private fun SidebarNavItem(
     RwTvListRowSurface(
         onClick = onClick,
         selected = selected,
-        shape = RoundedCornerShape(RwTvRadii.MD.dp),
+        shape = RoundedCornerShape(RwTvRadii.PILL.dp),
         modifier = Modifier
             .fillMaxWidth()
             .height(38.dp)
@@ -231,21 +232,20 @@ private fun SidebarNavItem(
                 }
             },
     ) {
-        val tint = if (selected) Color.White else RwTvColors.OnSurfaceVariant
+        val tint = LocalContentColor.current
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .padding(horizontal = 11.dp),
+                .padding(horizontal = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             icon(tint)
             Text(
                 text = label,
-                color = tint,
-                fontSize = 13.5.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
             )
         }
