@@ -25,14 +25,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -126,6 +129,7 @@ fun MediaDetailScreen(
     val verticalScroll = rememberScrollState()
     val seasonScroll = rememberScrollState()
     val segmentScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(item.id) {
         withFrameNanos { }
@@ -315,6 +319,7 @@ fun MediaDetailScreen(
                                 primary = true,
                                 modifier = Modifier
                                     .focusRequester(playBtnFocus)
+                                    .onFocusChanged { if (it.isFocused && verticalScroll.value > 0) scope.launch { verticalScroll.animateScrollTo(0) } }
                                     .focusProperties {
                                         if (downFromHero != null) down = downFromHero
                                     }
@@ -331,6 +336,7 @@ fun MediaDetailScreen(
                                 label = "外部播放",
                                 primary = false,
                                 modifier = Modifier
+                                    .onFocusChanged { if (it.isFocused && verticalScroll.value > 0) scope.launch { verticalScroll.animateScrollTo(0) } }
                                     .focusProperties {
                                         if (downFromHero != null) down = downFromHero
                                     }

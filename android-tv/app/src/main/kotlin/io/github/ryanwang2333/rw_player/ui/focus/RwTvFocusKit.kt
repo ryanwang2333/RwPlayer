@@ -142,13 +142,14 @@ object RwTvPivotBringIntoViewSpec : BringIntoViewSpec {
         containerSize: Float,
     ): Float {
         if (containerSize <= 0f) return 0f
-        // 元素已完整处于视口内时保持不动，防止冷启动聚焦 Hero 按钮把 Hero 顶圆角滚出视口
-        if (offset >= 0f && (offset + size) <= containerSize) {
-            return 0f
-        }
         val pivot = containerSize * PARENT_PIVOT_FRACTION
         val targetOffset = pivot - size * CHILD_PIVOT_FRACTION
-        return offset - targetOffset
+        // 仅当目标已经精准靠近 Pivot 线时不再抖动；否则平滑滚到 Pivot 位置（保证上下都能完整滚回头部与底部）
+        return if (kotlin.math.abs(offset - targetOffset) < 8f) {
+            0f
+        } else {
+            offset - targetOffset
+        }
     }
 }
 
@@ -327,7 +328,7 @@ fun RwTvInfoCard(
             .border(
                 border = BorderStroke(
                     width = if (focused) 2.dp else 1.dp,
-                    color = if (focused) Color.White else borderColor,
+                    color = if (focused) Color(0xFF60A5FA) else borderColor,
                 ),
                 shape = shape,
             )

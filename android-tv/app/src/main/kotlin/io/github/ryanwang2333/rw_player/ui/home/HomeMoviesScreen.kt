@@ -337,6 +337,15 @@ fun HomeMoviesScreen(
                     playFocus = heroPlayFocus,
                     detailFocus = heroDetailFocus,
                     downTarget = downFromHero,
+                    onHeroFocused = {
+                        // 等 BringIntoView 完成后再强制平滑回顶 0px，确保 Hero 顶圆角/剧照/标题永远能完整滚回来
+                        scope.launch {
+                            withFrameNanos { }
+                            if (verticalScrollState.value > 0) {
+                                verticalScrollState.animateScrollTo(0)
+                            }
+                        }
+                    },
                     onExitLeft = { onExitLeft(heroPlayFocus) },
                     onPlay = { onQuickPlay(hero) },
                     onDetail = {
@@ -662,6 +671,7 @@ private fun DesktopStyleHeroBanner(
     playFocus: FocusRequester,
     detailFocus: FocusRequester,
     downTarget: FocusRequester,
+    onHeroFocused: () -> Unit,
     onExitLeft: () -> Unit,
     onPlay: () -> Unit,
     onDetail: () -> Unit,
@@ -781,6 +791,7 @@ private fun DesktopStyleHeroBanner(
                     primary = true,
                     modifier = Modifier
                         .focusRequester(playFocus)
+                        .onFocusChanged { if (it.isFocused) onHeroFocused() }
                         .focusProperties { down = downTarget }
                         .rwHorizontalBoundary(isFirst = true, isLast = false, onExitLeft = onExitLeft),
                     onClick = onPlay,
@@ -790,6 +801,7 @@ private fun DesktopStyleHeroBanner(
                     primary = false,
                     modifier = Modifier
                         .focusRequester(detailFocus)
+                        .onFocusChanged { if (it.isFocused) onHeroFocused() }
                         .focusProperties { down = downTarget }
                         .rwHorizontalBoundary(isFirst = false, isLast = true),
                     onClick = onDetail,

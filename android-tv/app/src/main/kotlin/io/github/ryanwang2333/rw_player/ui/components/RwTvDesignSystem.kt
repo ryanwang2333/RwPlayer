@@ -37,8 +37,8 @@ import io.github.ryanwang2333.rw_player.ui.theme.RwTvRadii
  */
 object RwTvFocusTokens {
     val FOCUS_BORDER_WIDTH: Dp = 2.dp
-    val FOCUS_BORDER_COLOR: Color = Color.White
-    /** 外扩聚焦环间距：让白底主按钮 / 选中胶囊在聚焦时依然留出深炭黑呼吸缝，全站 100% 统一一眼可辨。 */
+    /** 全站唯一高对比聚焦环：与深炭黑底、彩色海报、纯白主按钮/选中胶囊均形成清晰反差，绝不撞色消失。 */
+    val FOCUS_BORDER_COLOR: Color = Color(0xFF60A5FA)
     val FOCUS_BORDER_INSET: Dp = (-3).dp
     val REST_BORDER_WIDTH: Dp = 1.dp
     val REST_BORDER_COLOR: Color = RwTvColors.RimBorder

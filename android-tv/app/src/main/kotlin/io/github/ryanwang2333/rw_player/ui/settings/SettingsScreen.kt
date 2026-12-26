@@ -13,11 +13,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,12 +103,15 @@ fun SettingsScreen(
         colState.requestRow("actions")
     }
 
+    val pageScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+
     RwTvFocusColumn(
         state = colState,
         modifier = Modifier
             .fillMaxSize()
             .background(RwTvColors.Background)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(pageScroll)
             .padding(horizontal = 36.dp, vertical = 24.dp),
         verticalSpacing = 12.dp,
     ) { state ->
@@ -131,7 +137,13 @@ fun SettingsScreen(
             )
         }
 
-        RwTvFocusSlot(state, "status") { nav ->
+        RwTvFocusSlot(
+            state,
+            "status",
+            modifier = Modifier.onFocusChanged {
+                if (it.hasFocus && pageScroll.value > 0) scope.launch { pageScroll.animateScrollTo(0) }
+            },
+        ) { nav ->
             RwTvInfoCard(
                 title = "连接状态",
                 rowNav = nav,

@@ -20,6 +20,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,12 +106,14 @@ fun DiagnosticsScreen(
         .orEmpty()
         .ifEmpty { "PCM / FFmpeg 软解" }
 
+    val pageScroll = rememberScrollState()
+
     RwTvFocusColumn(
         state = colState,
         modifier = Modifier
             .fillMaxSize()
             .background(RwTvColors.Background)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(pageScroll)
             .padding(horizontal = 36.dp, vertical = 24.dp),
         verticalSpacing = 12.dp,
     ) { state ->
@@ -131,7 +134,13 @@ fun DiagnosticsScreen(
             )
         }
 
-        RwTvFocusSlot(state, "hw_info") { nav ->
+        RwTvFocusSlot(
+            state,
+            "hw_info",
+            modifier = Modifier.onFocusChanged {
+                if (it.hasFocus && pageScroll.value > 0) scope.launch { pageScroll.animateScrollTo(0) }
+            },
+        ) { nav ->
             RwTvInfoCard(
                 title = "硬件能力与内存分档",
                 rowNav = nav,
