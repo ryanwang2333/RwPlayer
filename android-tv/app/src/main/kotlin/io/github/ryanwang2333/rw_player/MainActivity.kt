@@ -30,6 +30,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import coil.ImageLoader
 import io.github.ryanwang2333.rw_player.audio.AudioBridge
 import io.github.ryanwang2333.rw_player.data.AppSettings
@@ -57,7 +60,6 @@ import io.github.ryanwang2333.rw_player.ui.home.HomeMoviesScreen
 import io.github.ryanwang2333.rw_player.ui.image.RwImageLoader
 import io.github.ryanwang2333.rw_player.ui.music.MusicScreen
 import io.github.ryanwang2333.rw_player.ui.navigation.RwTvSidebar
-import io.github.ryanwang2333.rw_player.ui.navigation.SIDEBAR_COLLAPSED_WIDTH
 import io.github.ryanwang2333.rw_player.ui.navigation.TvNavTab
 import io.github.ryanwang2333.rw_player.ui.settings.DiagnosticsScreen
 import io.github.ryanwang2333.rw_player.ui.settings.SettingsScreen
@@ -82,6 +84,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hideSystemBars()
         AudioBridge.attachContext(this)
         requestNotificationPermissionIfNeeded()
 
@@ -162,6 +165,19 @@ class MainActivity : ComponentActivity() {
             } else {
                 PlayerBridge.emitWarning("external", "外部播放器返回（resultCode=$resultCode，无有效进度）")
             }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -264,6 +280,7 @@ private fun RwTvAppShell(
     var sidebarReturnRequester by remember { mutableStateOf<FocusRequester?>(null) }
 
     val sidebarRequesters = remember { TvNavTab.entries.associateWith { FocusRequester() } }
+    val refreshFocusRequester = remember { FocusRequester() }
     val exitTracker = remember { DoubleBackExitTracker(windowMs = 2_000L) }
     var hintMessage by remember { mutableStateOf("") }
     var showHint by remember { mutableStateOf(false) }
@@ -510,65 +527,94 @@ private fun RwTvAppShell(
             .fillMaxSize()
             .background(RwTvColors.Background),
     ) {
-        // 底层主界面常驻，左侧固定预留收起宽度 68.dp（侧边栏改为悬浮展开，绝不推挤右侧坐标）
-        Box(
+        // 1:1 复刻 Windows 桌面端 Row 并排结构：左侧固定常驻侧边栏 + 右侧主内容区（零遮挡、零叠加切字）
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = SIDEBAR_COLLAPSED_WIDTH)
                 .focusProperties { canFocus = (detailItem == null) },
         ) {
-            when (currentTab) {
-                TvNavTab.MOVIES -> HomeMoviesScreen(
-                    catalog = catalog,
-                    imageLoader = imageLoader,
-                    authToken = savedSettings.catalogToken.ifBlank { savedSettings.token }.ifBlank { null },
-                    isSyncing = busy,
-                    focusSignal = contentFocusSignal,
-                    detailCloseSignal = detailCloseSignal,
-                    onExitLeft = { req -> focusSidebarCurrent(req) },
-                        onQuickPlay = { item ->
-                            if (item.isMovie && !item.filePath.isNullOrBlank()) {
-                                playVideoFile(item.title, "", item.filePath, item.sizeBytes)
-                            } else {
-                                val pl = CatalogViewHelpers.buildEpisodePlaylist(item)
-                                val slot = pl.current
-                                if (slot != null) {
-                                    val plJson = JSONArray().apply {
-                                        pl.slots.forEach { s ->
-                                            put(
-                                                JSONObject().apply {
-                                                    put("title", s.title)
-                                                    put("subtitle", s.subtitle)
-                                                    put("filePath", s.filePath)
-                                                    put("sizeBytes", s.sizeBytes)
-                                                },
-                                            )
-                                        }
-                                    }.toString()
-                                    playVideoFile(
-                                        title = slot.title,
-                                        subtitle = slot.subtitle,
-                                        filePath = slot.filePath,
-                                        sizeBytes = slot.sizeBytes,
-                                        playlistJson = plJson,
-                                        playlistIndex = pl.startIndex,
-                                    )
+            RwTvSidebar(
+                currentTab = currentTab,
+                tabFocusRequesters = sidebarRequesters,
+                refreshFocusRequester = refreshFocusRequester,
+                isSyncing = busy,
+                onSelectTab = { tab ->
+                    val changed = tab != currentTab
+                    currentTab = tab
+                    focusCurrentContent(clearReturnAnchor = changed)
+                },
+                onRefresh = {
+                    scope.launch { performConnectAndSync(savedSettings) }
+                    displayHint("正在同步片库与音乐目录", 1_600L)
+                },
+                onExitRight = { focusCurrentContent(clearReturnAnchor = false) },
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize(),
+            ) {
+                when (currentTab) {
+                    TvNavTab.MOVIES, TvNavTab.SERIES, TvNavTab.ANIME -> {
+                        val activeMediaType = when (currentTab) {
+                            TvNavTab.SERIES -> "series"
+                            TvNavTab.ANIME -> "anime"
+                            else -> "movie"
+                        }
+                        HomeMoviesScreen(
+                            mediaType = activeMediaType,
+                            catalog = catalog,
+                            imageLoader = imageLoader,
+                            authToken = savedSettings.catalogToken.ifBlank { savedSettings.token }.ifBlank { null },
+                            isSyncing = busy,
+                            focusSignal = contentFocusSignal,
+                            detailCloseSignal = detailCloseSignal,
+                            onExitLeft = { req -> focusSidebarCurrent(req) },
+                            onQuickPlay = { item ->
+                                if (item.isMovie && !item.filePath.isNullOrBlank()) {
+                                    playVideoFile(item.title, "", item.filePath, item.sizeBytes)
                                 } else {
-                                    detailItem = item
+                                    val pl = CatalogViewHelpers.buildEpisodePlaylist(item)
+                                    val slot = pl.current
+                                    if (slot != null) {
+                                        val plJson = JSONArray().apply {
+                                            pl.slots.forEach { s ->
+                                                put(
+                                                    JSONObject().apply {
+                                                        put("title", s.title)
+                                                        put("subtitle", s.subtitle)
+                                                        put("filePath", s.filePath)
+                                                        put("sizeBytes", s.sizeBytes)
+                                                    },
+                                                )
+                                            }
+                                        }.toString()
+                                        playVideoFile(
+                                            title = slot.title,
+                                            subtitle = slot.subtitle,
+                                            filePath = slot.filePath,
+                                            sizeBytes = slot.sizeBytes,
+                                            playlistJson = plJson,
+                                            playlistIndex = pl.startIndex,
+                                        )
+                                    } else {
+                                        detailItem = item
+                                    }
                                 }
-                            }
-                        },
-                        onOpenDetail = { item ->
-                            detailItem = item
-                        },
-                        onGoSettings = {
-                            currentTab = TvNavTab.SETTINGS
-                            focusCurrentContent()
-                        },
-                        onRefresh = {
-                            scope.launch { performConnectAndSync(savedSettings) }
-                        },
-                    )
+                            },
+                            onOpenDetail = { item ->
+                                detailItem = item
+                            },
+                            onGoSettings = {
+                                currentTab = TvNavTab.SETTINGS
+                                focusCurrentContent()
+                            },
+                            onRefresh = {
+                                scope.launch { performConnectAndSync(savedSettings) }
+                            },
+                        )
+                    }
 
                     TvNavTab.MUSIC -> MusicScreen(
                         musicRootPath = savedSettings.musicRootPath,
@@ -680,23 +726,9 @@ private fun RwTvAppShell(
                             }
                         },
                     )
+                }
             }
         }
-
-        // 悬浮左侧暗黑影院侧边栏（展开时浮在内容之上，坐标零抖动、右键 100% 确定性交接）
-        RwTvSidebar(
-            currentTab = currentTab,
-            tabFocusRequesters = sidebarRequesters,
-            onSelectTab = { tab ->
-                val changed = tab != currentTab
-                currentTab = tab
-                focusCurrentContent(clearReturnAnchor = changed)
-            },
-            onExitRight = { focusCurrentContent(clearReturnAnchor = false) },
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .focusProperties { canFocus = (detailItem == null) },
-        )
 
         // 全屏二级详情页覆层（关闭时底层原位保留，焦点即时归还）
         detailItem?.let { activeDetail ->

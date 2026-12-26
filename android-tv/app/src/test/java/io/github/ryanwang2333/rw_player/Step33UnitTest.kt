@@ -131,4 +131,21 @@ class Step33UnitTest {
         assertEquals(60, segments[2].start)
         assertEquals(65, segments[2].end)
     }
+
+    @Test
+    fun genreNormalizationAndRegionOrderingMatchDesktop() {
+        val m1 = CatalogItem(id = "1", mediaType = "movie", title = "A", genres = listOf("Science Fiction", "科幻", "Action"), region = "欧美", addedAt = "2026-11-01")
+        val m2 = CatalogItem(id = "2", mediaType = "movie", title = "B", genres = listOf("Sci-Fi", "剧情"), region = "国产", addedAt = "2026-12-01")
+        val m3 = CatalogItem(id = "3", mediaType = "movie", title = "C", genres = listOf("Drama"), region = "日韩", addedAt = "2026-10-01")
+        val catalog = RwCatalog(items = listOf(m1, m2, m3))
+
+        val movies = CatalogViewHelpers.itemsForMediaType(catalog, "movie")
+        assertEquals(listOf("2", "1", "3"), movies.map { it.id })
+
+        assertEquals(listOf("剧情", "科幻", "动作"), CatalogViewHelpers.collectGenres(movies, maxCount = 7))
+        assertEquals(listOf("国产", "欧美", "日韩"), CatalogViewHelpers.collectRegions(movies))
+
+        assertEquals(listOf("2"), CatalogViewHelpers.filterItemsByGenreAndRegion(movies, genre = "科幻", region = "国产").map { it.id })
+        assertEquals(listOf("2", "1"), CatalogViewHelpers.filterItemsByGenreAndRegion(movies, genre = "sci-fi", region = "全部地区").map { it.id })
+    }
 }

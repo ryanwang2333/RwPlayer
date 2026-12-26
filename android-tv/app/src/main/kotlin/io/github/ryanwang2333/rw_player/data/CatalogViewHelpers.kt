@@ -139,6 +139,130 @@ object CatalogViewHelpers {
         return sortByNewest(filtered)
     }
 
+    /**
+     * 按 `media_type` 筛选并统一按最新入库时间倒序 + 年份倒序排列（对齐桌面端 `itemsForType`）。
+     */
+    fun itemsForMediaType(
+        catalog: RwCatalog,
+        mediaType: String,
+    ): List<CatalogItem> {
+        val target = mediaType.trim().lowercase(Locale.US)
+        return sortByNewest(catalog.items.filter { it.mediaType.lowercase(Locale.US) == target })
+    }
+
+    private val genreEnToZh: Map<String, String> = mapOf(
+        "sci-fi & fantasy" to "科幻",
+        "science fiction" to "科幻",
+        "sci-fi" to "科幻",
+        "action & adventure" to "动作",
+        "war & politics" to "历史",
+        "action" to "动作",
+        "adventure" to "冒险",
+        "animation" to "动画",
+        "comedy" to "喜剧",
+        "crime" to "犯罪",
+        "documentary" to "纪录片",
+        "drama" to "剧情",
+        "family" to "家庭",
+        "fantasy" to "奇幻",
+        "history" to "历史",
+        "horror" to "恐怖",
+        "music" to "音乐",
+        "mystery" to "悬疑",
+        "romance" to "爱情",
+        "thriller" to "惊悚",
+        "war" to "战争",
+        "western" to "西部",
+        "kids" to "儿童",
+        "reality" to "真人秀",
+        "news" to "新闻",
+        "soap" to "肥皂剧",
+        "talk" to "脱口秀",
+        "tv movie" to "电视电影",
+    )
+
+    /** 1:1 对齐桌面端 `RwCatalog.normalizeGenre`：纯中文题材归一化兜底。 */
+    fun normalizeGenre(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        return genreEnToZh[trimmed.lowercase(Locale.US)] ?: trimmed
+    }
+
+    fun normalizeGenres(rawGenres: Iterable<String>): List<String> {
+        val out = mutableListOf<String>()
+        val seen = linkedSetOf<String>()
+        for (g in rawGenres) {
+            val norm = normalizeGenre(g)
+            if (norm.isNotEmpty() && seen.add(norm)) out.add(norm)
+        }
+        return out
+    }
+
+    /** 1:1 对齐桌面端 `RwCatalog.collectGenres`：按影片数量降序提取高频中文题材胶囊。 */
+    fun collectGenres(
+        items: Iterable<CatalogItem>,
+        maxCount: Int = 7,
+    ): List<String> {
+        val counts = linkedMapOf<String, Int>()
+        for (item in items) {
+            for (g in normalizeGenres(item.genres)) {
+                counts[g] = (counts[g] ?: 0) + 1
+            }
+        }
+        val sorted = counts.entries.sortedWith(
+            compareByDescending<Map.Entry<String, Int>> { it.value }
+                .thenBy { it.key },
+        )
+        return (if (maxCount > 0 && sorted.size > maxCount) sorted.subList(0, maxCount) else sorted)
+            .map { it.key }
+    }
+
+    /** 1:1 对齐桌面端 `RwCatalog.collectRegions`：按常用顺序排列地区。 */
+    fun collectRegions(items: Iterable<CatalogItem>): List<String> {
+        val preferredOrder = listOf("国产", "欧美", "日韩")
+        val counts = linkedMapOf<String, Int>()
+        for (item in items) {
+            val r = item.region.trim()
+            if (r.isNotEmpty()) counts[r] = (counts[r] ?: 0) + 1
+        }
+        if (counts.isEmpty()) return emptyList()
+        return counts.keys.sortedWith { a, b ->
+            val ia = preferredOrder.indexOf(a)
+            val ib = preferredOrder.indexOf(b)
+            when {
+                ia >= 0 && ib >= 0 -> ia.compareTo(ib)
+                ia >= 0 -> -1
+                ib >= 0 -> 1
+                else -> {
+                    val c = (counts[b] ?: 0).compareTo(counts[a] ?: 0)
+                    if (c != 0) c else a.compareTo(b)
+                }
+            }
+        }
+    }
+
+    /** 1:1 对齐桌面端 `RwCatalog.filterItems`：按类型/地区筛选并按最新排序。 */
+    fun filterItemsByGenreAndRegion(
+        items: List<CatalogItem>,
+        genre: String? = null,
+        region: String? = null,
+    ): List<CatalogItem> {
+        val targetGenre = normalizeGenre(genre.orEmpty())
+        val targetRegion = region?.trim().orEmpty()
+        return sortByNewest(
+            items.filter { item ->
+                val genreOk = targetGenre.isEmpty() ||
+                    targetGenre == "全部" ||
+                    normalizeGenres(item.genres).contains(targetGenre)
+                val regionOk = targetRegion.isEmpty() ||
+                    targetRegion == "全部" ||
+                    targetRegion == "全部地区" ||
+                    item.region.trim() == targetRegion
+                genreOk && regionOk
+            },
+        )
+    }
+
     fun sortByNewest(items: List<CatalogItem>): List<CatalogItem> = items.sortedWith(
         compareByDescending<CatalogItem> { it.addedAt.orEmpty() }
             .thenByDescending { it.year ?: 0 }
@@ -229,7 +353,7 @@ object CatalogViewHelpers {
     fun formatPosterSubtitle(item: CatalogItem): String {
         val parts = mutableListOf<String>()
         item.year?.let { parts.add(it.toString()) }
-        val firstGenre = item.genres.firstOrNull { it.isNotBlank() }
+        val firstGenre = normalizeGenres(item.genres).firstOrNull()
         when {
             firstGenre != null -> parts.add(firstGenre)
             !item.isMovie && !item.episodeSummaryBadge.isNullOrBlank() -> parts.add(item.episodeSummaryBadge!!)

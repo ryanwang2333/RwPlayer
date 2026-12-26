@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,7 +57,6 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.ImageLoader
-import io.github.ryanwang2333.rw_player.data.CatalogCategoryFilter
 import io.github.ryanwang2333.rw_player.data.CatalogItem
 import io.github.ryanwang2333.rw_player.data.CatalogViewHelpers
 import io.github.ryanwang2333.rw_player.data.GridDirection
@@ -75,18 +75,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Step 3.3：1:1 复刻 Windows 桌面端 `app/lib/ui/desktop/library_wall_page.dart` 的影视海报墙。
- *
- * - 彻底废除多横排（最新更新 / 电影 / 剧集 / 动漫横向滚动）布局；
- * - 严格还原桌面端结构：圆角 20.dp 右 70% 原色剧照 + 左 30%->84% 羽化融合 Hero 聚光灯（#12141E）
- *   + 标题/计数胶囊与 `inverseSurface` 选中态分类筛选胶囊排
- *   + 单层纵向 **5 列等宽 2:3 竖版海报网格**；
- * - **内存安全阀**：默认最多渲染 60 张海报节点，超出通过底部「加载更多」胶囊分批展开，杜绝爆内存；
- * - **确定性 `(row, col)` D-Pad 焦点拓扑**：零跳行、零越界、零 `FOCUSED=NONE`，仅第 0 列/分类最左按 ← 进侧边栏。
+ * 1:1 复刻 Windows 桌面端 `app/lib/ui/desktop/library_wall_page.dart`：
+ * - 与左侧固定常驻侧边栏并排，按 `mediaType`（`"movie"` / `"series"` / `"anime"`）分别渲染；
+ * - 顶部圆角 `20.dp` 右 70% 原色剧照 + 左羽化融合 Hero 聚光灯（`#12141E`）；
+ * - 标题 + 数量胶囊 + **真实类型（Genre）与地区（Region）筛选胶囊排**（选中态 `inverseSurface #E1E2ED`）；
+ * - 单层纵向 **5 列等宽 2:3 竖版海报网格** + 60 部内存安全阀 + 确定性 `(row, col)` D-Pad 焦点拓扑。
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun HomeMoviesScreen(
+    mediaType: String,
     catalog: RwCatalog,
     imageLoader: ImageLoader,
     authToken: String?,
@@ -100,20 +98,42 @@ fun HomeMoviesScreen(
     onRefresh: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val categories = remember(catalog) { CatalogViewHelpers.buildAvailableCategories(catalog) }
-    var selectedCategory by remember { mutableStateOf(CatalogCategoryFilter.ALL) }
-    var loadedLimit by remember { mutableIntStateOf(CatalogViewHelpers.POSTER_GRID_PAGE_SIZE) }
-
-    // 片库变更导致当前分类消失时自动回退「全部」
-    LaunchedEffect(categories) {
-        if (categories.isNotEmpty() && selectedCategory !in categories) {
-            selectedCategory = CatalogCategoryFilter.ALL
-            loadedLimit = CatalogViewHelpers.nextLimitAfterCategoryChange()
-        }
+    val sectionTitle = when (mediaType) {
+        "series" -> "剧集库"
+        "anime" -> "动漫库"
+        else -> "影视库"
+    }
+    val emptyTitle = when (mediaType) {
+        "series" -> "剧集海报墙暂无索引内容"
+        "anime" -> "动漫海报墙暂无索引内容"
+        else -> "电影海报墙暂无索引内容"
     }
 
-    val filteredItems = remember(catalog, selectedCategory) {
-        CatalogViewHelpers.filterAndSortItems(catalog, selectedCategory)
+    val categoryItems = remember(catalog, mediaType) {
+        CatalogViewHelpers.itemsForMediaType(catalog, mediaType)
+    }
+    val genres = remember(categoryItems) {
+        CatalogViewHelpers.collectGenres(categoryItems, maxCount = 7)
+    }
+    val regions = remember(categoryItems) {
+        CatalogViewHelpers.collectRegions(categoryItems)
+    }
+
+    var selectedGenre by remember(mediaType) { mutableStateOf("全部") }
+    var selectedRegion by remember(mediaType) { mutableStateOf("全部地区") }
+    var loadedLimit by remember(mediaType) { mutableIntStateOf(CatalogViewHelpers.POSTER_GRID_PAGE_SIZE) }
+
+    LaunchedEffect(genres, regions) {
+        if (selectedGenre != "全部" && selectedGenre !in genres) selectedGenre = "全部"
+        if (selectedRegion != "全部地区" && selectedRegion !in regions) selectedRegion = "全部地区"
+    }
+
+    val filteredItems = remember(categoryItems, selectedGenre, selectedRegion) {
+        CatalogViewHelpers.filterItemsByGenreAndRegion(
+            items = categoryItems,
+            genre = if (selectedGenre == "全部") null else selectedGenre,
+            region = if (selectedRegion == "全部地区") null else selectedRegion,
+        )
     }
     val pagedSlice = remember(filteredItems, loadedLimit) {
         CatalogViewHelpers.slicePagedItems(
@@ -123,9 +143,9 @@ fun HomeMoviesScreen(
         )
     }
 
-    val defaultHero = remember(filteredItems) { CatalogViewHelpers.pickHeroItemFromList(filteredItems) }
-    var candidateHero by remember(defaultHero?.id) { mutableStateOf(defaultHero) }
-    var activeHero by remember(defaultHero?.id) { mutableStateOf(defaultHero) }
+    val defaultHero = remember(categoryItems) { CatalogViewHelpers.pickHeroItemFromList(categoryItems) }
+    var candidateHero by remember(mediaType, defaultHero?.id) { mutableStateOf(defaultHero) }
+    var activeHero by remember(mediaType, defaultHero?.id) { mutableStateOf(defaultHero) }
 
     LaunchedEffect(candidateHero?.id) {
         if (candidateHero?.id != activeHero?.id) {
@@ -134,22 +154,30 @@ fun HomeMoviesScreen(
         }
     }
 
+    val genreOptions = remember(genres) { if (genres.isEmpty()) emptyList() else listOf("全部") + genres }
+    val regionOptions = remember(regions) { if (regions.isEmpty()) emptyList() else listOf("全部地区") + regions }
+
     val verticalScrollState = rememberScrollState()
+    val pillScrollState = rememberScrollState()
     val heroPlayFocus = remember { FocusRequester() }
     val heroDetailFocus = remember { FocusRequester() }
     val emptyBtnFocus = remember { FocusRequester() }
     val loadMoreFocus = remember { FocusRequester() }
-    val categoryFocusMap = remember(categories) { categories.associateWith { FocusRequester() } }
-    val cellFocusRequesters = remember(selectedCategory, pagedSlice.items.size) {
+    val genreFocusMap = remember(mediaType, genreOptions) { genreOptions.associateWith { FocusRequester() } }
+    val regionFocusMap = remember(mediaType, regionOptions) { regionOptions.associateWith { FocusRequester() } }
+    val cellFocusRequesters = remember(mediaType, selectedGenre, selectedRegion, pagedSlice.items.size) {
         List(pagedSlice.items.size) { FocusRequester() }
     }
 
-    var hasInitialFocused by remember { mutableStateOf(false) }
+    var hasInitialFocused by remember(mediaType) { mutableStateOf(false) }
     var transientDetailReturnItemId by remember { mutableStateOf<String?>(null) }
 
-    // 冷启动片库首次就绪时做一次初始落焦
-    LaunchedEffect(catalog.items.isNotEmpty()) {
-        if (catalog.items.isNotEmpty() && !hasInitialFocused) {
+    LaunchedEffect(mediaType) {
+        verticalScrollState.scrollTo(0)
+    }
+
+    LaunchedEffect(categoryItems.isNotEmpty(), mediaType) {
+        if (categoryItems.isNotEmpty() && !hasInitialFocused) {
             hasInitialFocused = true
             withFrameNanos { }
             withFrameNanos { }
@@ -157,19 +185,17 @@ fun HomeMoviesScreen(
         }
     }
 
-    // 显式切 Tab / 侧边栏按 → 无锚点回退时，干净落在顶部主入口
     LaunchedEffect(focusSignal) {
         if (focusSignal <= 0) return@LaunchedEffect
         withFrameNanos { }
         withFrameNanos { }
-        if (catalog.items.isEmpty()) {
+        if (categoryItems.isEmpty()) {
             runCatching { emptyBtnFocus.requestFocus() }
         } else {
             runCatching { heroPlayFocus.requestFocus() }
         }
     }
 
-    // 关闭详情页覆层时精准归还焦点到刚才点开的那张海报卡（归还后立刻清零）
     LaunchedEffect(detailCloseSignal) {
         if (detailCloseSignal <= 0) return@LaunchedEffect
         val targetId = transientDetailReturnItemId
@@ -189,33 +215,43 @@ fun HomeMoviesScreen(
         }
     }
 
-    fun selectCategory(cat: CatalogCategoryFilter) {
-        if (selectedCategory == cat) return
-        selectedCategory = cat
+    fun selectGenre(g: String) {
+        if (selectedGenre == g) return
+        selectedGenre = g
         loadedLimit = CatalogViewHelpers.nextLimitAfterCategoryChange()
         scope.launch {
-            verticalScrollState.scrollTo(0)
             withFrameNanos { }
             withFrameNanos { }
-            runCatching { categoryFocusMap[cat]?.requestFocus() }
+            runCatching { genreFocusMap[g]?.requestFocus() }
         }
     }
 
-    if (catalog.items.isEmpty()) {
+    fun selectRegion(r: String) {
+        if (selectedRegion == r) return
+        selectedRegion = r
+        loadedLimit = CatalogViewHelpers.nextLimitAfterCategoryChange()
+        scope.launch {
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { regionFocusMap[r]?.requestFocus() }
+        }
+    }
+
+    if (categoryItems.isEmpty()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(RwTvColors.Background)
-                .padding(horizontal = 48.dp),
+                .padding(horizontal = 40.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Column(
                 modifier = Modifier
-                    .width(520.dp)
+                    .width(480.dp)
                     .clip(RoundedCornerShape(RwTvRadii.LG.dp))
                     .background(RwTvColors.SurfaceLow)
                     .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(RwTvRadii.LG.dp))
-                    .padding(horizontal = 32.dp, vertical = 28.dp),
+                    .padding(horizontal = 28.dp, vertical = 26.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 RwMetaBadge(
@@ -223,15 +259,15 @@ fun HomeMoviesScreen(
                     tone = if (isSyncing) RwBadgeTone.ONLINE else RwBadgeTone.ACCENT,
                 )
                 Text(
-                    text = if (isSyncing) "正在加载影院片库..." else "海报墙暂无索引内容",
+                    text = if (isSyncing) "正在加载影院片库..." else emptyTitle,
                     color = RwTvColors.OnSurface,
-                    fontSize = 24.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = "请在「设置」中配置 OpenList 服务器地址或片库索引地址，连接后自动生成海报墙。",
                     color = RwTvColors.OnSurfaceVariant,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     lineHeight = 20.sp,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -263,8 +299,16 @@ fun HomeMoviesScreen(
         return
     }
 
-    val activeCatFocus = categoryFocusMap[selectedCategory] ?: categoryFocusMap[categories.first()] ?: heroPlayFocus
+    val hasPillsRow = genreOptions.isNotEmpty() || regionOptions.isNotEmpty()
     val firstCellFocus = cellFocusRequesters.firstOrNull()
+    val activeFilterFocus = genreFocusMap[selectedGenre]
+        ?: genreFocusMap[genreOptions.firstOrNull()]
+        ?: regionFocusMap[selectedRegion]
+        ?: regionFocusMap[regionOptions.firstOrNull()]
+        ?: heroPlayFocus
+    val downFromHero = if (hasPillsRow) activeFilterFocus else (firstCellFocus ?: heroPlayFocus)
+    val upFromGrid = if (hasPillsRow) activeFilterFocus else heroPlayFocus
+
     val columns = CatalogViewHelpers.POSTER_GRID_COLUMNS
     val visibleItems = pagedSlice.items
     val rowCount = (visibleItems.size + columns - 1) / columns
@@ -275,8 +319,8 @@ fun HomeMoviesScreen(
                 .fillMaxSize()
                 .background(RwTvColors.Background)
                 .verticalScroll(verticalScrollState)
-                .padding(start = 28.dp, end = 28.dp, top = 16.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // 1. 顶部圆角 20.dp 桌面端同款右图左文融合 Hero 聚光灯
             activeHero?.let { hero ->
@@ -288,7 +332,7 @@ fun HomeMoviesScreen(
                     authOriginUrl = catalog.catalogUrl,
                     playFocus = heroPlayFocus,
                     detailFocus = heroDetailFocus,
-                    downTarget = activeCatFocus,
+                    downTarget = downFromHero,
                     onExitLeft = { onExitLeft(heroPlayFocus) },
                     onPlay = { onQuickPlay(hero) },
                     onDetail = {
@@ -298,10 +342,10 @@ fun HomeMoviesScreen(
                 )
             }
 
-            // 2. 桌面端同款分类标题 + 计数胶囊 + 筛选胶囊排（选中态 inverseSurface #E1E2ED）
+            // 2. 分类标题 + 数量胶囊 + 真实类型/地区筛选胶囊排（对齐桌面端）
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -309,14 +353,9 @@ fun HomeMoviesScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = when (selectedCategory) {
-                            CatalogCategoryFilter.ALL -> "影视库"
-                            CatalogCategoryFilter.MOVIE -> "电影库"
-                            CatalogCategoryFilter.SERIES -> "剧集库"
-                            CatalogCategoryFilter.ANIME -> "动漫库"
-                        },
+                        text = sectionTitle,
                         color = RwTvColors.OnSurface,
-                        fontSize = 22.sp,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     RwMetaBadge(
@@ -333,155 +372,243 @@ fun HomeMoviesScreen(
                     }
                 }
 
-                if (categories.isNotEmpty()) {
+                if (hasPillsRow) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusGroup(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        categories.forEachIndexed { idx, cat ->
-                            val req = categoryFocusMap[cat] ?: FocusRequester.Default
-                            val isSelected = cat == selectedCategory
-                            val isFirst = idx == 0
-                            val isLast = idx == categories.lastIndex
-                            val prevReq = if (idx > 0) categoryFocusMap[categories[idx - 1]] else null
-                            val nextReq = if (idx < categories.lastIndex) categoryFocusMap[categories[idx + 1]] else null
-
-                            DesktopFilterPill(
-                                label = cat.label,
-                                selected = isSelected,
+                        if (genreOptions.isNotEmpty()) {
+                            Row(
                                 modifier = Modifier
-                                    .focusRequester(req)
-                                    .focusProperties {
-                                        up = heroPlayFocus
-                                        down = firstCellFocus ?: FocusRequester.Cancel
-                                        left = prevReq ?: FocusRequester.Default
-                                        right = nextReq ?: FocusRequester.Cancel
+                                    .weight(1f)
+                                    .horizontalScroll(pillScrollState),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                genreOptions.forEachIndexed { idx, g ->
+                                    val req = genreFocusMap[g] ?: FocusRequester.Default
+                                    val isFirst = idx == 0
+                                    val isLastGenre = idx == genreOptions.lastIndex
+                                    val prevReq = if (idx > 0) genreFocusMap[genreOptions[idx - 1]] else null
+                                    val nextReq = when {
+                                        !isLastGenre -> genreFocusMap[genreOptions[idx + 1]]
+                                        regionOptions.isNotEmpty() -> regionFocusMap[regionOptions.first()]
+                                        else -> null
                                     }
-                                    .onPreviewKeyEvent { ev ->
-                                        if (ev.type == KeyEventType.KeyDown) {
-                                            when {
-                                                isFirst && ev.key == Key.DirectionLeft -> {
-                                                    onExitLeft(req)
-                                                    true
-                                                }
-                                                isLast && ev.key == Key.DirectionRight -> true
-                                                ev.key == Key.DirectionUp -> {
-                                                    runCatching { heroPlayFocus.requestFocus() }
-                                                    true
-                                                }
-                                                ev.key == Key.DirectionDown -> {
-                                                    if (firstCellFocus != null) {
-                                                        runCatching { firstCellFocus.requestFocus() }
-                                                    }
-                                                    true
-                                                }
-                                                else -> false
-                                            }
-                                        } else {
-                                            false
-                                        }
-                                    },
-                                onClick = { selectCategory(cat) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. 单层纵向 5 列 2:3 竖版海报网格（无横向嵌套，确定性 (row, col) 焦点拓扑）
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                for (rowIdx in 0 until rowCount) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        for (colIdx in 0 until columns) {
-                            val itemIdx = rowIdx * columns + colIdx
-                            if (itemIdx < visibleItems.size) {
-                                val item = visibleItems[itemIdx]
-                                val cellReq = cellFocusRequesters[itemIdx]
-                                val posterUrl = catalog.resolveImageUrl(item.poster)
-
-                                Box(modifier = Modifier.weight(1f)) {
-                                    DesktopPosterCard(
-                                        item = item,
-                                        posterUrl = posterUrl,
-                                        imageLoader = imageLoader,
-                                        authToken = authToken,
-                                        authOriginUrl = catalog.catalogUrl,
+                                    DesktopFilterPill(
+                                        label = g,
+                                        selected = selectedGenre == g,
                                         modifier = Modifier
-                                            .focusRequester(cellReq)
-                                            .onPreviewKeyEvent { ev ->
-                                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                                val dir = when (ev.key) {
-                                                    Key.DirectionLeft -> GridDirection.LEFT
-                                                    Key.DirectionRight -> GridDirection.RIGHT
-                                                    Key.DirectionUp -> GridDirection.UP
-                                                    Key.DirectionDown -> GridDirection.DOWN
-                                                    else -> return@onPreviewKeyEvent false
-                                                }
-                                                val target = CatalogViewHelpers.resolveGridNavigation(
-                                                    currentIndex = itemIdx,
-                                                    itemCount = visibleItems.size,
-                                                    columns = columns,
-                                                    direction = dir,
-                                                    hasLoadMore = pagedSlice.hasMore,
-                                                )
-                                                when (target) {
-                                                    is GridNavTarget.Cell -> {
-                                                        runCatching { cellFocusRequesters[target.index].requestFocus() }
-                                                        true
-                                                    }
-                                                    GridNavTarget.CategoryBar -> {
-                                                        runCatching { activeCatFocus.requestFocus() }
-                                                        true
-                                                    }
-                                                    GridNavTarget.ExitSidebar -> {
-                                                        onExitLeft(cellReq)
-                                                        true
-                                                    }
-                                                    GridNavTarget.LoadMore -> {
-                                                        runCatching { loadMoreFocus.requestFocus() }
-                                                        true
-                                                    }
-                                                    GridNavTarget.Stay -> true
-                                                }
+                                            .focusRequester(req)
+                                            .focusProperties {
+                                                up = heroPlayFocus
+                                                down = firstCellFocus ?: FocusRequester.Cancel
+                                                left = prevReq ?: FocusRequester.Default
+                                                right = nextReq ?: FocusRequester.Cancel
                                             }
-                                            .onFocusChanged { fs ->
-                                                if (fs.isFocused && rowIdx == 0) {
-                                                    candidateHero = item
+                                            .onPreviewKeyEvent { ev ->
+                                                if (ev.type == KeyEventType.KeyDown) {
+                                                    when {
+                                                        isFirst && ev.key == Key.DirectionLeft -> {
+                                                            onExitLeft(req)
+                                                            true
+                                                        }
+                                                        isLastGenre && regionOptions.isEmpty() && ev.key == Key.DirectionRight -> true
+                                                        ev.key == Key.DirectionUp -> {
+                                                            runCatching { heroPlayFocus.requestFocus() }
+                                                            true
+                                                        }
+                                                        ev.key == Key.DirectionDown -> {
+                                                            firstCellFocus?.let { runCatching { it.requestFocus() } }
+                                                            true
+                                                        }
+                                                        else -> false
+                                                    }
+                                                } else {
+                                                    false
                                                 }
                                             },
-                                        onClick = {
-                                            transientDetailReturnItemId = item.id
-                                            onOpenDetail(item)
-                                        },
+                                        onClick = { selectGenre(g) },
                                     )
                                 }
-                            } else {
-                                // 未排满的末行使用等宽空白占位，严禁拉伸最后一张海报
-                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+
+                        if (regionOptions.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(RwTvRadii.PILL.dp))
+                                    .background(RwTvColors.SurfaceHigh.copy(alpha = 0.55f))
+                                    .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(RwTvRadii.PILL.dp))
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                regionOptions.forEachIndexed { idx, r ->
+                                    val req = regionFocusMap[r] ?: FocusRequester.Default
+                                    val isFirstRegion = idx == 0
+                                    val isLastRegion = idx == regionOptions.lastIndex
+                                    val prevReq = when {
+                                        !isFirstRegion -> regionFocusMap[regionOptions[idx - 1]]
+                                        genreOptions.isNotEmpty() -> genreFocusMap[genreOptions.last()]
+                                        else -> null
+                                    }
+                                    val nextReq = if (!isLastRegion) regionFocusMap[regionOptions[idx + 1]] else null
+                                    DesktopFilterPill(
+                                        label = r,
+                                        selected = selectedRegion == r,
+                                        compact = true,
+                                        modifier = Modifier
+                                            .focusRequester(req)
+                                            .focusProperties {
+                                                up = heroPlayFocus
+                                                down = firstCellFocus ?: FocusRequester.Cancel
+                                                left = prevReq ?: FocusRequester.Default
+                                                right = nextReq ?: FocusRequester.Cancel
+                                            }
+                                            .onPreviewKeyEvent { ev ->
+                                                if (ev.type == KeyEventType.KeyDown) {
+                                                    when {
+                                                        isFirstRegion && genreOptions.isEmpty() && ev.key == Key.DirectionLeft -> {
+                                                            onExitLeft(req)
+                                                            true
+                                                        }
+                                                        isLastRegion && ev.key == Key.DirectionRight -> true
+                                                        ev.key == Key.DirectionUp -> {
+                                                            runCatching { heroPlayFocus.requestFocus() }
+                                                            true
+                                                        }
+                                                        ev.key == Key.DirectionDown -> {
+                                                            firstCellFocus?.let { runCatching { it.requestFocus() } }
+                                                            true
+                                                        }
+                                                        else -> false
+                                                    }
+                                                } else {
+                                                    false
+                                                }
+                                            },
+                                        onClick = { selectRegion(r) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // 4. 大片库内存安全阀：超过 60 部时展示底部「加载更多」胶囊
-            if (pagedSlice.hasMore) {
-                val lastRowStart = (rowCount - 1).coerceAtLeast(0) * columns
-                val upFromLoadMore = cellFocusRequesters.getOrNull(lastRowStart) ?: activeCatFocus
+            // 3. 单层纵向 5 列 2:3 竖版海报网格（无横向嵌套，确定性 (row, col) 焦点拓扑）
+            if (visibleItems.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp),
+                        .height(180.dp)
+                        .clip(RoundedCornerShape(RwTvRadii.LG.dp))
+                        .background(RwTvColors.SurfaceLow)
+                        .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(RwTvRadii.LG.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "当前筛选条件下没有匹配的影片",
+                        color = RwTvColors.OnSurfaceVariant,
+                        fontSize = 14.sp,
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    for (rowIdx in 0 until rowCount) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            for (colIdx in 0 until columns) {
+                                val itemIdx = rowIdx * columns + colIdx
+                                if (itemIdx < visibleItems.size) {
+                                    val item = visibleItems[itemIdx]
+                                    val cellReq = cellFocusRequesters[itemIdx]
+                                    val posterUrl = catalog.resolveImageUrl(item.poster)
+
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        DesktopPosterCard(
+                                            item = item,
+                                            posterUrl = posterUrl,
+                                            imageLoader = imageLoader,
+                                            authToken = authToken,
+                                            authOriginUrl = catalog.catalogUrl,
+                                            modifier = Modifier
+                                                .focusRequester(cellReq)
+                                                .onPreviewKeyEvent { ev ->
+                                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                                    val dir = when (ev.key) {
+                                                        Key.DirectionLeft -> GridDirection.LEFT
+                                                        Key.DirectionRight -> GridDirection.RIGHT
+                                                        Key.DirectionUp -> GridDirection.UP
+                                                        Key.DirectionDown -> GridDirection.DOWN
+                                                        else -> return@onPreviewKeyEvent false
+                                                    }
+                                                    when (val target = CatalogViewHelpers.resolveGridNavigation(
+                                                        currentIndex = itemIdx,
+                                                        itemCount = visibleItems.size,
+                                                        columns = columns,
+                                                        direction = dir,
+                                                        hasLoadMore = pagedSlice.hasMore,
+                                                    )) {
+                                                        is GridNavTarget.Cell -> {
+                                                            runCatching { cellFocusRequesters[target.index].requestFocus() }
+                                                            true
+                                                        }
+                                                        GridNavTarget.CategoryBar -> {
+                                                            runCatching { upFromGrid.requestFocus() }
+                                                            true
+                                                        }
+                                                        GridNavTarget.ExitSidebar -> {
+                                                            onExitLeft(cellReq)
+                                                            true
+                                                        }
+                                                        GridNavTarget.LoadMore -> {
+                                                            runCatching { loadMoreFocus.requestFocus() }
+                                                            true
+                                                        }
+                                                        GridNavTarget.Stay -> true
+                                                    }
+                                                }
+                                                .onFocusChanged { fs ->
+                                                    if (fs.isFocused && rowIdx == 0) {
+                                                        candidateHero = item
+                                                    }
+                                                },
+                                            onClick = {
+                                                transientDetailReturnItemId = item.id
+                                                onOpenDetail(item)
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. 大片库内存安全阀：超过 60 部时底部「加载更多」胶囊
+            if (pagedSlice.hasMore) {
+                val lastRowStart = (rowCount - 1).coerceAtLeast(0) * columns
+                val upFromLoadMore = cellFocusRequesters.getOrNull(lastRowStart) ?: upFromGrid
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     DesktopFilterPill(
@@ -525,10 +652,6 @@ fun HomeMoviesScreen(
     }
 }
 
-/**
- * 1:1 对齐 Windows 桌面端 `_HeroBanner`：
- * `#12141E` 深色影院底 + 圆角 20.dp + 右侧 70% 原色剧照 + 左侧多段羽化渐变 + 纯白「立即播放」胶囊。
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun DesktopStyleHeroBanner(
@@ -548,12 +671,11 @@ private fun DesktopStyleHeroBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(272.dp)
+            .height(254.dp)
             .clip(shape)
             .background(RwTvColors.CinemaStageBg)
             .border(1.dp, RwTvColors.RimBorder, shape),
     ) {
-        // 右侧 70% 宽高清剧照（对齐桌面端 FractionallySizedBox(widthFactor: 0.70, alignment: centerRight)）
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.70f)
@@ -577,7 +699,6 @@ private fun DesktopStyleHeroBanner(
             }
         }
 
-        // 左侧纯净 #12141E 向右侧平滑羽化至全透明（保留右侧 100% 原色剧照）
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -591,8 +712,6 @@ private fun DesktopStyleHeroBanner(
                     ),
                 ),
         )
-
-        // 底边极轻暗角
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -605,13 +724,12 @@ private fun DesktopStyleHeroBanner(
                 ),
         )
 
-        // 左侧高对比前景信息区
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth(0.58f)
-                .padding(start = 28.dp, bottom = 22.dp, top = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(start = 26.dp, bottom = 20.dp, top = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -635,7 +753,7 @@ private fun DesktopStyleHeroBanner(
             Text(
                 text = item.title,
                 color = Color.White,
-                fontSize = 30.sp,
+                fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -645,8 +763,8 @@ private fun DesktopStyleHeroBanner(
                 Text(
                     text = item.overview,
                     color = RwTvColors.HeroSubtitle,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -682,9 +800,6 @@ private fun DesktopStyleHeroBanner(
     }
 }
 
-/**
- * 1:1 对齐桌面端 Hero 按钮：主按钮纯白实心胶囊 + 深炭黑字；次按钮半透明磨砂描边胶囊。
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun HeroActionButton(
@@ -716,31 +831,32 @@ private fun HeroActionButton(
     ) {
         Text(
             text = label,
-            fontSize = 13.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
     }
 }
 
-/**
- * 1:1 对齐桌面端 `RwFilterPill` 分类筛选胶囊：
- * 选中态采用 `inverseSurface` (#E1E2ED) 底 + `inverseOnSurface` (#2E3039) 字。
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun DesktopFilterPill(
     label: String,
     selected: Boolean,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(34.dp),
+        modifier = modifier.height(if (compact) 26.dp else 30.dp),
         shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(RwTvRadii.PILL.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) RwTvColors.InverseSurface else RwTvColors.SurfaceHigh.copy(alpha = 0.60f),
+            containerColor = when {
+                selected -> RwTvColors.InverseSurface
+                compact -> Color.Transparent
+                else -> RwTvColors.SurfaceHigh.copy(alpha = 0.60f)
+            },
             focusedContainerColor = if (selected) Color.White else RwTvColors.SurfaceHighest,
             contentColor = if (selected) RwTvColors.InverseOnSurface else RwTvColors.OnSurfaceVariant,
             focusedContentColor = if (selected) RwTvColors.CinemaStageBg else Color.White,
@@ -749,22 +865,22 @@ private fun DesktopFilterPill(
             border = Border(
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (selected) Color.Transparent else RwTvColors.RimBorder,
+                    color = if (selected || compact) Color.Transparent else RwTvColors.RimBorder,
                 ),
             ),
-            focusedBorder = Border(border = BorderStroke(2.dp, RwTvColors.Primary)),
+            focusedBorder = Border(border = BorderStroke(1.5.dp, RwTvColors.Primary)),
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = if (compact) 11.dp else 14.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
             )
@@ -772,12 +888,6 @@ private fun DesktopFilterPill(
     }
 }
 
-/**
- * 1:1 对齐 Windows 桌面端 `_PosterCard`：
- * - 无多余底框卡片背景，纯圆角 `16.dp` 2:3 竖版海报浮于深炭黑画布；
- * - 左上连载/补齐徽标，右上画质（或评分）徽标，左下剧集集数徽标；
- * - 下方干净 2 行文字：片名（聚焦高亮 `Primary #B4C5FF`）+ `年份 · 类型`（`tnum` 等宽数字）。
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun DesktopPosterCard(
@@ -805,7 +915,7 @@ private fun DesktopPosterCard(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Surface(
             onClick = onClick,
@@ -840,7 +950,7 @@ private fun DesktopPosterCard(
                         tone = topLeftTone,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(8.dp),
+                            .padding(7.dp),
                     )
                 }
 
@@ -850,7 +960,7 @@ private fun DesktopPosterCard(
                         tone = RwBadgeTone.QUALITY,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp),
+                            .padding(7.dp),
                     )
                 }
 
@@ -861,7 +971,7 @@ private fun DesktopPosterCard(
                             tone = RwBadgeTone.NEUTRAL,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .padding(8.dp),
+                                .padding(7.dp),
                         )
                     }
                 }
@@ -877,7 +987,7 @@ private fun DesktopPosterCard(
             Text(
                 text = item.title,
                 color = if (focused) RwTvColors.Primary else RwTvColors.OnSurface,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
