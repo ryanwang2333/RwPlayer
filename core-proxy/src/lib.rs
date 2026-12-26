@@ -12,7 +12,7 @@ use crate::cache::chunk_pool::ChunkPool;
 use crate::cache::url_cache::UrlCache;
 use crate::config::{ProxyConfig, RegisterMediaRequest};
 use crate::error::ProxyResult;
-use crate::fetcher::connector::{build_cdn_client, build_openlist_client};
+use crate::fetcher::connector::ClientPool;
 use crate::fetcher::scheduler::ChunkScheduler;
 use crate::openlist::OpenListResolver;
 use crate::server::{start_http_server, ServerState};
@@ -29,20 +29,17 @@ pub struct ProxyEngine {
     pub session_token: String,
     pub url_cache: Arc<UrlCache>,
     pub telemetry: Arc<TelemetryStore>,
+    client_pool: Arc<ClientPool>,
     shutdown: CancellationToken,
 }
 
 impl ProxyEngine {
     pub async fn start(config: ProxyConfig) -> ProxyResult<Self> {
         let telemetry = Arc::new(TelemetryStore::new());
-        let direct_cdn_client = build_cdn_client(&config, Arc::clone(&telemetry), true)?;
-        let proxied_cdn_client = build_cdn_client(&config, Arc::clone(&telemetry), false)?;
-        let openlist_client = build_openlist_client(&config)?;
+        let client_pool = Arc::new(ClientPool::new(config.clone(), Arc::clone(&telemetry))?);
 
-        let resolver = Arc::new(OpenListResolver::new(
-            openlist_client,
-            direct_cdn_client.clone(),
-            proxied_cdn_client.clone(),
+        let resolver = Arc::new(OpenListResolver::new_with_pool(
+            Arc::clone(&client_pool),
             config.clone(),
         ));
         let url_cache = Arc::new(UrlCache::new(
@@ -51,10 +48,9 @@ impl ProxyEngine {
             Arc::clone(&telemetry),
         ));
         let chunk_pool = Arc::new(ChunkPool::new(config.max_cache_bytes, Arc::clone(&telemetry)));
-        let scheduler = Arc::new(ChunkScheduler::new(
+        let scheduler = Arc::new(ChunkScheduler::new_with_pool(
             config,
-            direct_cdn_client,
-            proxied_cdn_client,
+            Arc::clone(&client_pool),
             Arc::clone(&url_cache),
             chunk_pool,
             Arc::clone(&telemetry),
@@ -77,8 +73,13 @@ impl ProxyEngine {
             session_token,
             url_cache,
             telemetry,
+            client_pool,
             shutdown,
         })
+    }
+
+    pub fn reset_network(&self) -> ProxyResult<()> {
+        self.client_pool.reset()
     }
 
     pub async fn register_media(&self, req: RegisterMediaRequest) -> String {
@@ -134,7 +135,12 @@ static GLOBAL_ENGINE: OnceLock<Mutex<Option<ProxyEngine>>> = OnceLock::new();
 
 fn runtime() -> &'static Runtime {
     GLOBAL_RT.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        #[cfg(target_os = "android")]
+        {
+            builder.worker_threads(2).max_blocking_threads(8);
+        }
+        builder
             .enable_all()
             .build()
             .expect("failed to build tokio runtime")
@@ -247,6 +253,18 @@ pub extern "C" fn rw_proxy_get_diagnostics() -> *mut c_char {
         }
     }
     to_c_string("{}".to_string())
+}
+
+/// 切网或 STR 休眠唤醒后原子重建内部 HTTP 连接池并清空 DNS 缓存，防止半开连接假死。
+#[no_mangle]
+pub extern "C" fn rw_proxy_reset_network() {
+    if let Ok(guard) = engine_slot().lock() {
+        if let Some(engine) = guard.as_ref() {
+            if let Err(e) = engine.reset_network() {
+                tracing::warn!(error = %e, "rw_proxy_reset_network failed");
+            }
+        }
+    }
 }
 
 /// 停止本地分片代理并释放端口。

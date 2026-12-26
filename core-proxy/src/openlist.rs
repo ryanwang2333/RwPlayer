@@ -3,12 +3,13 @@
 use crate::config::{MediaSourceSpec, ProxyConfig};
 use crate::error::{ProxyError, ProxyResult};
 use crate::fetcher::connector::{
-    build_clean_cdn_headers, resolve_redirects_clean, should_bypass_system_proxy,
+    build_clean_cdn_headers, resolve_redirects_clean, should_bypass_system_proxy, ClientPool,
 };
 use base64::Engine as _;
 use reqwest::header::{AUTHORIZATION, CONTENT_RANGE, CONTENT_TYPE, LOCATION, RANGE, USER_AGENT};
 use reqwest::Client;
 use serde::Deserialize;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
@@ -44,6 +45,7 @@ struct OpenListFsGetData {
 }
 
 pub struct OpenListResolver {
+    client_pool: Option<Arc<ClientPool>>,
     openlist_client: Client,
     direct_cdn_client: Client,
     proxied_cdn_client: Client,
@@ -58,6 +60,7 @@ impl OpenListResolver {
         config: ProxyConfig,
     ) -> Self {
         Self {
+            client_pool: None,
             openlist_client,
             direct_cdn_client,
             proxied_cdn_client,
@@ -65,13 +68,39 @@ impl OpenListResolver {
         }
     }
 
-    fn pick_cdn_client(&self, url: &str, bypass_override: Option<bool>) -> (&Client, bool) {
+    pub fn new_with_pool(client_pool: Arc<ClientPool>, config: ProxyConfig) -> Self {
+        let openlist_client = client_pool.openlist_client();
+        let direct_cdn_client = client_pool.cdn_client(true);
+        let proxied_cdn_client = client_pool.cdn_client(false);
+        Self {
+            client_pool: Some(client_pool),
+            openlist_client,
+            direct_cdn_client,
+            proxied_cdn_client,
+            config,
+        }
+    }
+
+    fn current_openlist_client(&self) -> Client {
+        self.client_pool
+            .as_ref()
+            .map(|p| p.openlist_client())
+            .unwrap_or_else(|| self.openlist_client.clone())
+    }
+
+    fn pick_cdn_client(&self, url: &str, bypass_override: Option<bool>) -> (Client, bool) {
         let bypass = should_bypass_system_proxy(url, bypass_override);
-        let client = if bypass {
-            &self.direct_cdn_client
-        } else {
-            &self.proxied_cdn_client
-        };
+        let client = self
+            .client_pool
+            .as_ref()
+            .map(|p| p.cdn_client(bypass))
+            .unwrap_or_else(|| {
+                if bypass {
+                    self.direct_cdn_client.clone()
+                } else {
+                    self.proxied_cdn_client.clone()
+                }
+            });
         (client, bypass)
     }
 
@@ -159,7 +188,7 @@ impl OpenListResolver {
             "password": file_password.unwrap_or("")
         });
 
-        let mut req = self.openlist_client.post(&endpoint).json(&body);
+        let mut req = self.current_openlist_client().post(&endpoint).json(&body);
         if let Some(t) = auth_token.as_deref() {
             req = req.header(AUTHORIZATION, t);
         }
@@ -191,7 +220,7 @@ impl OpenListResolver {
         // 若 raw_url 本身还会 302，手动净化跟进
         let (hop_client, _) = self.pick_cdn_client(&data.raw_url, bypass_system_proxy);
         let final_url =
-            resolve_redirects_clean(hop_client, &data.raw_url, &self.config.user_agent, 5)
+            resolve_redirects_clean(&hop_client, &data.raw_url, &self.config.user_agent, 5)
                 .await?;
         let final_bypass = should_bypass_system_proxy(&final_url, bypass_system_proxy);
 
@@ -237,7 +266,7 @@ impl OpenListResolver {
             payload["otp_code"] = serde_json::Value::String(code.to_string());
         }
         let resp = self
-            .openlist_client
+            .current_openlist_client()
             .post(&endpoint)
             .json(&payload)
             .send()
@@ -265,7 +294,7 @@ impl OpenListResolver {
         bypass_system_proxy: Option<bool>,
     ) -> ProxyResult<ResolvedMedia> {
         let mut req = self
-            .openlist_client
+            .current_openlist_client()
             .get(webdav_url)
             .header(RANGE, "bytes=0-0")
             .header(USER_AGENT, &self.config.user_agent);
@@ -311,7 +340,7 @@ impl OpenListResolver {
     ) -> ProxyResult<ResolvedMedia> {
         let (hop_client, _) = self.pick_cdn_client(url, bypass_system_proxy);
         let final_url =
-            resolve_redirects_clean(hop_client, url, &self.config.user_agent, 5).await?;
+            resolve_redirects_clean(&hop_client, url, &self.config.user_agent, 5).await?;
         let final_bypass = should_bypass_system_proxy(&final_url, bypass_system_proxy);
         let (file_size, probed_ct) = if let Some(sz) = known_size {
             (sz, None)
@@ -343,11 +372,17 @@ impl OpenListResolver {
         bypass_system_proxy: bool,
     ) -> ProxyResult<(u64, String)> {
         let headers = build_clean_cdn_headers("bytes=0-0", &self.config.user_agent)?;
-        let client = if bypass_system_proxy {
-            &self.direct_cdn_client
-        } else {
-            &self.proxied_cdn_client
-        };
+        let client = self
+            .client_pool
+            .as_ref()
+            .map(|p| p.cdn_client(bypass_system_proxy))
+            .unwrap_or_else(|| {
+                if bypass_system_proxy {
+                    self.direct_cdn_client.clone()
+                } else {
+                    self.proxied_cdn_client.clone()
+                }
+            });
         let resp = client.get(direct_url).headers(headers).send().await?;
         let status = resp.status();
 

@@ -4,7 +4,7 @@ use crate::cache::chunk_pool::{ChunkKey, ChunkLookup, ChunkPool};
 use crate::cache::url_cache::UrlCache;
 use crate::config::ProxyConfig;
 use crate::error::{ProxyError, ProxyResult};
-use crate::fetcher::connector::build_clean_cdn_headers;
+use crate::fetcher::connector::{build_clean_cdn_headers, ClientPool};
 use crate::fetcher::tail_split::{plan_upstream_ranges, ByteRange};
 use crate::telemetry::TelemetryStore;
 use bytes::{Bytes, BytesMut};
@@ -23,6 +23,7 @@ struct PrefetchWindow {
 
 pub struct ChunkScheduler {
     config: ProxyConfig,
+    client_pool: Option<Arc<ClientPool>>,
     direct_cdn_client: Client,
     proxied_cdn_client: Client,
     url_cache: Arc<UrlCache>,
@@ -44,6 +45,7 @@ impl ChunkScheduler {
         let concurrency = config.prefetch_concurrency.max(1);
         Self {
             config,
+            client_pool: None,
             direct_cdn_client,
             proxied_cdn_client,
             url_cache,
@@ -52,6 +54,42 @@ impl ChunkScheduler {
             concurrency_sem: Arc::new(Semaphore::new(concurrency)),
             windows: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn new_with_pool(
+        config: ProxyConfig,
+        client_pool: Arc<ClientPool>,
+        url_cache: Arc<UrlCache>,
+        chunk_pool: Arc<ChunkPool>,
+        telemetry: Arc<TelemetryStore>,
+    ) -> Self {
+        let concurrency = config.prefetch_concurrency.max(1);
+        let direct_cdn_client = client_pool.cdn_client(true);
+        let proxied_cdn_client = client_pool.cdn_client(false);
+        Self {
+            config,
+            client_pool: Some(client_pool),
+            direct_cdn_client,
+            proxied_cdn_client,
+            url_cache,
+            chunk_pool,
+            telemetry,
+            concurrency_sem: Arc::new(Semaphore::new(concurrency)),
+            windows: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn current_cdn_client(&self, bypass_system_proxy: bool) -> Client {
+        self.client_pool
+            .as_ref()
+            .map(|p| p.cdn_client(bypass_system_proxy))
+            .unwrap_or_else(|| {
+                if bypass_system_proxy {
+                    self.direct_cdn_client.clone()
+                } else {
+                    self.proxied_cdn_client.clone()
+                }
+            })
     }
 
     pub fn chunk_size(&self) -> u64 {
@@ -314,11 +352,7 @@ impl ChunkScheduler {
     ) -> ProxyResult<Bytes> {
         let range_header = segment.to_header_value();
         let headers = build_clean_cdn_headers(&range_header, &self.config.user_agent)?;
-        let client = if bypass_system_proxy {
-            &self.direct_cdn_client
-        } else {
-            &self.proxied_cdn_client
-        };
+        let client = self.current_cdn_client(bypass_system_proxy);
 
         let t0 = Instant::now();
         let resp = client.get(direct_url).headers(headers).send().await?;

@@ -68,10 +68,10 @@ fn default_ipv4_only() -> bool {
     true
 }
 fn default_connect_timeout_ms() -> u64 {
-    4000
+    8000
 }
 fn default_read_timeout_secs() -> u64 {
-    30
+    15
 }
 fn default_url_refresh_margin_secs() -> u64 {
     60

@@ -1,0 +1,12 @@
+# Android Release Keystore 签名配置模板
+# 使用方式：
+#   1. 复制本文件为 app/android/key.properties（已被 .gitignore 忽略，严禁提交到仓库）；
+#   2. 使用 keytool 生成固定签名库：
+#      keytool -genkey -v -keystore rwplayer-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias rwplayer
+#   3. 也可通过环境变量提供：RW_KEYSTORE_FILE / RW_KEYSTORE_PASSWORD / RW_KEY_ALIAS / RW_KEY_PASSWORD。
+# 警告：请妥善备份正式 Keystore 与密码；更换签名将导致 Android TV 无法覆盖升级并丢失本地加密配置。
+
+storeFile=rwplayer-release.jks
+storePassword=CHANGE_ME_STORE_PASSWORD
+keyAlias=rwplayer
+keyPassword=CHANGE_ME_KEY_PASSWORD

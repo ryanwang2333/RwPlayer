@@ -36,3 +36,18 @@ Thumbs.db
 # Bundled Windows libmpv binaries
 tools/mpv-win64/
 tools/libmpv-win64/
+
+# Built Android Rust FFI libraries & Release signing secrets (legacy Flutter Android)
+app/android/app/src/main/jniLibs/**/*.so
+app/android/key.properties
+app/android/**/*.jks
+app/android/**/*.keystore
+
+# Independent native Android TV project
+android-tv/key.properties
+android-tv/**/*.jks
+android-tv/**/*.keystore
+android-tv/**/build/
+android-tv/.gradle/
+android-tv/app/src/main/jniLibs/**/*.so
+android-tv/local.properties
