@@ -1,0 +1,38 @@
+# Rust
+core-proxy/target/
+**/*.rs.bk
+
+# Flutter / Dart
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+app/build/
+app/.pub-cache/
+app/windows/flutter/ephemeral/
+app/android/local.properties
+app/android/.gradle/
+app/ios/Flutter/ephemeral/
+app/ios/Pods/
+app/ios/.symlinks/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# IDE & OS
+.vscode/
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Local secrets / test configs
+*.enc
+*.local.json
+.env
+
+# Bundled Windows libmpv binaries
+tools/mpv-win64/
+tools/libmpv-win64/

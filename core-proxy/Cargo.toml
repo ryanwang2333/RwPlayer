@@ -1,0 +1,32 @@
+[package]
+name = "core-proxy"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/ryanwang2333/RwPlayer"
+description = "Local embedded bounded-range HTTP streaming proxy for OpenList 302 direct links"
+
+[lib]
+name = "core_proxy"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "core-proxy-cli"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.7"
+base64 = "0.22"
+bytes = "1"
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
