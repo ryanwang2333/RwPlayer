@@ -30,12 +30,19 @@ data class PlayerOverlayState(
     val title: String = "",
     val subtitle: String = "",
     val phase: PlaybackUiPhase = PlaybackUiPhase.PREPARING,
+    /**
+     * 播放/暂停按钮唯一意图态真源（严格对齐 Media3 `Util.shouldShowPlayButton(player)`）：
+     * - `true`：展示「播放」图标（用户已暂停 / 已播完 / 报错 / 音频焦点抑制）
+     * - `false`：展示「暂停」图标（用户意图播放中，即使正处于 BUFFERING / PREPARING 也绝不翻回「播放」）
+     */
+    val showPlayButton: Boolean = true,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val seekPreviewMs: Long? = null,
     val seekDeltaMs: Long = 0L,
+    val isScrubbing: Boolean = false,
     val playbackSpeed: Float = 1.0f,
     val resolutionBadge: String? = null,
     val videoCodecBadge: String? = null,
@@ -43,6 +50,10 @@ data class PlayerOverlayState(
     val subtitleBadge: String? = null,
     val audioCodecSummary: String = "",
     val videoCodecFull: String = "",
+    val videoDecoderName: String = "",
+    val audioDecoderName: String = "",
+    val droppedFrames: Int = 0,
+    val seekModeLabel: String = "PREVIOUS_SYNC",
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val frameRate: Double = 0.0,
@@ -71,6 +82,24 @@ data class PlayerOverlayState(
 
     val displayPositionMs: Long
         get() = (seekPreviewMs ?: positionMs).coerceAtLeast(0L)
+}
+
+/**
+ * 纯 Kotlin 播放意图判定（等价对齐 Media3 `Util.shouldShowPlayButton(player)` 逻辑，便于 JVM 单元测试）：
+ * - 铁律：只要 `playWhenReady == true` 且未结束/未报错/未被抑制，即使处于 `STATE_BUFFERING` 或 `STATE_IDLE`
+ *   也返回 `false`（显示「暂停」按钮），彻底杜绝缓冲卡顿时按钮图标闪回「播放」。
+ */
+fun resolveShouldShowPlayButton(
+    playbackState: Int,
+    playWhenReady: Boolean,
+    playbackSuppressionReason: Int,
+    hasError: Boolean,
+): Boolean = when {
+    hasError -> true
+    playbackState == 4 -> true // STATE_ENDED
+    playbackState == 1 && !playWhenReady -> true // STATE_IDLE & not ready to play
+    playbackSuppressionReason != 0 -> true // suppressed (e.g. transient audio focus loss)
+    else -> !playWhenReady
 }
 
 /**
@@ -106,6 +135,131 @@ fun playbackPhaseLabel(phase: PlaybackUiPhase): String = when (phase) {
     PlaybackUiPhase.ERROR -> "播放失败"
 }
 
+/**
+ * 移植自 Wholphin `SeekAcceleration.kt` 的长按快进/快退加速曲线。
+ */
+const val HOLD_TO_SEEK_REPEAT_START_COUNT = 6
+
+fun calculateSeekAccelerationMultiplier(
+    repeatCount: Int,
+    durationMs: Long,
+): Int {
+    if (repeatCount <= 0 || durationMs <= 0L) return 1
+    val scaledRepeatCount = repeatCount / 3
+    if (scaledRepeatCount <= 0) return 1
+    val durationMinutes = durationMs / 60_000L
+    return when {
+        durationMinutes < 30 -> if (scaledRepeatCount < 30) 1 else 2
+        durationMinutes < 90 -> when {
+            scaledRepeatCount < 13 -> 1
+            scaledRepeatCount < 50 -> 2
+            scaledRepeatCount < 75 -> 3
+            else -> 4
+        }
+        durationMinutes < 150 -> when {
+            scaledRepeatCount < 20 -> 1
+            scaledRepeatCount < 40 -> 2
+            scaledRepeatCount < 60 -> 4
+            else -> 6
+        }
+        else -> when {
+            scaledRepeatCount < 20 -> 1
+            scaledRepeatCount < 40 -> 3
+            scaledRepeatCount < 60 -> 6
+            else -> 10
+        }
+    }
+}
+
+/**
+ * Wholphin 式防抖 Seek 状态机（纯 Kotlin，可完整 JVM 单测）：
+ * - 连按/长按 ←/→ 时只累加本地预览目标点 `previewPositionMs` 与总偏移 `deltaMs`，不触发高频 `seekTo`；
+ * - 取消（`cancel()`）时清空预览并回到原位，零副作用；
+ * - 确认键或防抖窗口到期调用 `consumeCommit()`，只返回 1 次精准目标位置。
+ */
+class DebouncedSeekStateMachine {
+    var previewPositionMs: Long? = null
+        private set
+
+    var deltaMs: Long = 0L
+        private set
+
+    val isScrubbing: Boolean
+        get() = previewPositionMs != null
+
+    fun step(
+        currentPositionMs: Long,
+        durationMs: Long,
+        stepDeltaMs: Long,
+    ): Long {
+        val safeCurrent = currentPositionMs.coerceAtLeast(0L)
+        val safeMax = if (durationMs > 0L) durationMs else Long.MAX_VALUE
+        val base = previewPositionMs ?: safeCurrent
+        val next = (base + stepDeltaMs).coerceIn(0L, safeMax)
+        val actualDelta = next - base
+        previewPositionMs = next
+        deltaMs += actualDelta
+        return next
+    }
+
+    fun consumeCommit(): Long? {
+        val target = previewPositionMs ?: return null
+        previewPositionMs = null
+        deltaMs = 0L
+        return target
+    }
+
+    fun cancel(): Boolean {
+        if (previewPositionMs == null) return false
+        previewPositionMs = null
+        deltaMs = 0L
+        return true
+    }
+}
+
+enum class HudFocusTarget {
+    NONE,
+    PLAY_BUTTON,
+    DRAWER,
+    RETRY_BUTTON,
+}
+
+/**
+ * HUD 焦点落点策略（纯 Kotlin，可完整 JVM 单测）：
+ * - 铁律：仅在「隐藏 → 首次显示」、进入 ERROR、打开选单抽屉、或从选单关闭返回控制层时请求一次焦点；
+ * - HUD 已经可见期间，任何 `BUFFERING`/`PLAYING`/`PAUSED` 状态变更、进度刷新、轨道更新均返回 `NONE`，
+ *   彻底根治用户在进度条拖动时焦点被强行拽回播放按钮的致命问题！
+ */
+fun resolveHudFocusTarget(
+    prevPhase: PlaybackUiPhase,
+    nextPhase: PlaybackUiPhase,
+    prevHudVisible: Boolean,
+    nextHudVisible: Boolean,
+    prevDrawer: PlayerDrawerKind,
+    nextDrawer: PlayerDrawerKind,
+): HudFocusTarget = when {
+    nextPhase == PlaybackUiPhase.ERROR && prevPhase != PlaybackUiPhase.ERROR -> HudFocusTarget.RETRY_BUTTON
+    nextPhase == PlaybackUiPhase.ERROR -> HudFocusTarget.NONE
+    nextDrawer != PlayerDrawerKind.NONE && nextDrawer != prevDrawer -> HudFocusTarget.DRAWER
+    nextDrawer != PlayerDrawerKind.NONE -> HudFocusTarget.NONE
+    !prevHudVisible && nextHudVisible -> HudFocusTarget.PLAY_BUTTON
+    prevDrawer != PlayerDrawerKind.NONE && nextHudVisible -> HudFocusTarget.PLAY_BUTTON
+    else -> HudFocusTarget.NONE
+}
+
+/**
+ * HUD 自动隐藏判定：拖动进度条、选单展开、报错、非播放态时绝不自动隐藏。
+ */
+fun shouldScheduleHudAutoHide(
+    phase: PlaybackUiPhase,
+    drawer: PlayerDrawerKind,
+    isScrubbing: Boolean,
+    hudVisible: Boolean,
+): Boolean = hudVisible &&
+    drawer == PlayerDrawerKind.NONE &&
+    !isScrubbing &&
+    phase == PlaybackUiPhase.PLAYING
+
 fun formatPlayerTime(ms: Long): String {
     val totalSec = ms.coerceAtLeast(0L) / 1000L
     val h = totalSec / 3600L
@@ -137,4 +291,14 @@ fun formatResolutionBadge(width: Int, height: Int): String? = when {
     width >= 1200 || height >= 700 -> "720P"
     width > 0 && height > 0 -> "${height}P"
     else -> null
+}
+
+fun classifyDecoderLabel(decoderName: String): String {
+    val lower = decoderName.trim().lowercase(Locale.US)
+    return when {
+        lower.isEmpty() -> ""
+        lower.contains("ffmpeg") -> "FFmpeg软解"
+        lower.contains("c2.android") || lower.contains("omx.google") || lower.contains("sw") -> "系统软解"
+        else -> "硬解/直通"
+    }
 }

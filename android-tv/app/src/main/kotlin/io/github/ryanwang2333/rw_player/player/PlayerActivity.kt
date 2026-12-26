@@ -26,6 +26,8 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.media3.common.AudioAttributes
@@ -40,37 +42,42 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.SubtitleView
-import io.github.ryanwang2333.rw_player.device.TvCapabilityProbe
-import io.github.ryanwang2333.rw_player.external.ExternalPlayerLauncher
-import io.github.ryanwang2333.rw_player.ui.player.PlaybackUiPhase
-import io.github.ryanwang2333.rw_player.ui.player.PlayerDrawerKind
-import io.github.ryanwang2333.rw_player.ui.player.PlayerOverlayState
-import io.github.ryanwang2333.rw_player.ui.player.RwPlayerOverlay
-import io.github.ryanwang2333.rw_player.ui.player.TrackOption
-import io.github.ryanwang2333.rw_player.ui.player.formatResolutionBadge
-import io.github.ryanwang2333.rw_player.ui.player.formatShortCodecBadge
-import io.github.ryanwang2333.rw_player.ui.player.resolvePlaybackPhase
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
+import io.github.ryanwang2333.rw_player.device.TvCapabilityProbe
+import io.github.ryanwang2333.rw_player.external.ExternalPlayerLauncher
+import io.github.ryanwang2333.rw_player.ui.player.DebouncedSeekStateMachine
+import io.github.ryanwang2333.rw_player.ui.player.HOLD_TO_SEEK_REPEAT_START_COUNT
+import io.github.ryanwang2333.rw_player.ui.player.PlaybackOverlay
+import io.github.ryanwang2333.rw_player.ui.player.PlaybackUiPhase
+import io.github.ryanwang2333.rw_player.ui.player.PlayerDrawerKind
+import io.github.ryanwang2333.rw_player.ui.player.PlayerOverlayState
+import io.github.ryanwang2333.rw_player.ui.player.TrackOption
+import io.github.ryanwang2333.rw_player.ui.player.calculateSeekAccelerationMultiplier
+import io.github.ryanwang2333.rw_player.ui.player.classifyDecoderLabel
+import io.github.ryanwang2333.rw_player.ui.player.formatResolutionBadge
+import io.github.ryanwang2333.rw_player.ui.player.formatShortCodecBadge
+import io.github.ryanwang2333.rw_player.ui.player.resolvePlaybackPhase
+import io.github.ryanwang2333.rw_player.ui.player.shouldScheduleHudAutoHide
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 
 /**
- * 现代纯原生 TV 4K HDR 播放页（Step 2.1）：
+ * 现代纯原生 TV 4K HDR 播放页（Step 2.3 — Wholphin 架构移植）：
  * - 底层硬件图层（`SurfaceView` + 标准 `SubtitleView` + `AssSubtitleView(OVERLAY_CANVAS)`）完全独立零遮挡；
- * - 顶层挂载 Compose for TV `RwPlayerOverlay` 渐变影院 HUD、右侧选单抽屉与透明错误重试卡片；
- * - 完整区分 `IDLE` / `BUFFERING` / `PLAYING` / `PAUSED` / `SUPPRESSED` / `ENDED` / `ERROR`，
- *   杜绝真实 `PlaybackException` 被 `onProgressTick` 覆盖伪装为「已暂停」；
+ * - 顶层挂载移植自 Wholphin 范式的 `PlaybackOverlay`（防抖进度条、意图态播停按钮、焦点锁与暗黑选单侧栏）；
+ * - 播停图标严格遵循 Media3 `Util.shouldShowPlayButton(player)`，缓冲期间绝不翻回「播放」；
+ * - 显式配置 `SeekParameters.PREVIOUS_SYNC` + 400ms 防抖单次 `seekTo`，根治 Seek 花屏/马赛克；
  * - 内置一次自动 ASS 绕过重试降级与 `DefaultTrackSelector` 能力越界容错。
  */
 @OptIn(UnstableApi::class)
@@ -90,8 +97,9 @@ class PlayerActivity : ComponentActivity() {
 
         private const val PROGRESS_INTERVAL_MS = 500L
         private const val HUD_AUTO_HIDE_MS = 4_000L
-        private const val PULSE_HIDE_MS = 900L
-        private const val SEEK_COMMIT_DEBOUNCE_MS = 350L
+        private const val PULSE_HIDE_MS = 850L
+        private const val SEEK_COMMIT_DEBOUNCE_MS = 400L
+        private const val SEEK_MODE_LABEL = "PREVIOUS_SYNC"
 
         private const val LOW_MEM_BUFFER_BYTES = 24 * 1024 * 1024
         private const val STD_MEM_BUFFER_BYTES = 32 * 1024 * 1024
@@ -129,6 +137,7 @@ class PlayerActivity : ComponentActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val uiState = MutableStateFlow(PlayerOverlayState())
+    private val seekStateMachine = DebouncedSeekStateMachine()
 
     private var exoPlayer: ExoPlayer? = null
     private var assController: SubtitleAssController? = null
@@ -150,15 +159,14 @@ class PlayerActivity : ComponentActivity() {
     private var startPositionMs: Long = 0L
 
     private var dvP5Supported: Boolean = false
+    private var currentVideoDecoderName: String = ""
     private var currentAudioDecoderName: String = ""
+    private var totalDroppedFrames: Int = 0
     private var currentErrorCode: String? = null
     private var currentErrorMessage: String? = null
     private var assBypassed: Boolean = false
     private var hasClosed: Boolean = false
     private var wasPlayingBeforePause: Boolean = false
-
-    private var pendingSeekTargetMs: Long? = null
-    private var pendingSeekDeltaMs: Long = 0L
 
     private val trackIdToAudioSelection = mutableMapOf<String, Pair<Tracks.Group, Int>>()
     private val trackIdToSubtitleSelection = mutableMapOf<String, Pair<Tracks.Group, Int>>()
@@ -167,10 +175,7 @@ class PlayerActivity : ComponentActivity() {
 
     private val hideHudRunnable = Runnable {
         val st = uiState.value
-        if (st.drawer == PlayerDrawerKind.NONE &&
-            st.phase == PlaybackUiPhase.PLAYING &&
-            pendingSeekTargetMs == null
-        ) {
+        if (shouldScheduleHudAutoHide(st.phase, st.drawer, seekStateMachine.isScrubbing, st.hudVisible)) {
             uiState.update { it.copy(hudVisible = false) }
         }
     }
@@ -231,10 +236,12 @@ class PlayerActivity : ComponentActivity() {
                 title = mediaTitle.ifBlank { mediaPath.substringAfterLast('/').ifBlank { "RwPlayer" } },
                 subtitle = mediaSubtitle,
                 phase = PlaybackUiPhase.PREPARING,
+                showPlayButton = false,
                 memoryTier = memoryTier,
                 cacheMb = resolveBufferMb(memoryTier),
                 hdrMode = hdrMode,
                 afrMode = afr.normalizedMode(),
+                seekModeLabel = SEEK_MODE_LABEL,
                 hudVisible = true,
             )
 
@@ -249,6 +256,7 @@ class PlayerActivity : ComponentActivity() {
                 uiState.update {
                     it.copy(
                         phase = PlaybackUiPhase.ERROR,
+                        showPlayButton = true,
                         errorCode = currentErrorCode,
                         errorMessage = currentErrorMessage,
                     )
@@ -383,18 +391,16 @@ class PlayerActivity : ComponentActivity() {
                     colorScheme = darkColorScheme(background = androidx.compose.ui.graphics.Color.Transparent),
                 ) {
                     val state by uiState.collectAsState()
-                    RwPlayerOverlay(
+                    PlaybackOverlay(
                         state = state,
                         onUserInteraction = { scheduleHudAutoHide() },
                         onTogglePlayPause = { togglePlayPause() },
-                        onSeekStep = { deltaMs, commit ->
-                            if (commit) {
-                                mainHandler.removeCallbacks(seekCommitRunnable)
-                                commitPendingSeek()
-                            } else {
-                                accumulateSeek(deltaMs)
-                            }
+                        onSeekStep = { deltaMs -> accumulateSeek(deltaMs) },
+                        onSeekCommit = {
+                            mainHandler.removeCallbacks(seekCommitRunnable)
+                            commitPendingSeek()
                         },
+                        onSeekCancel = { cancelPendingSeek() },
                         onSelectAudioTrack = { id -> selectAudioTrack(id) },
                         onSelectSubtitleTrack = { id -> selectSubtitleTrack(id) },
                         onSelectSpeed = { speed -> setPlaybackSpeed(speed) },
@@ -458,9 +464,13 @@ class PlayerActivity : ComponentActivity() {
 
     private fun initPlayer(forceStandardMode: Boolean, resumePositionMs: Long) {
         mainHandler.removeCallbacks(progressTickRunnable)
+        mainHandler.removeCallbacks(seekCommitRunnable)
+        seekStateMachine.cancel()
         currentErrorCode = null
         currentErrorMessage = null
+        currentVideoDecoderName = ""
         currentAudioDecoderName = ""
+        totalDroppedFrames = 0
 
         exoPlayer?.let { old ->
             runCatching { old.stop() }
@@ -509,10 +519,12 @@ class PlayerActivity : ComponentActivity() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
+        // 强制 PREVIOUS_SYNC 关键帧对齐寻址，彻底根治 Seek 后从非 IDR 帧起解导致的满屏花屏/马赛克
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
+            .setSeekParameters(SeekParameters.PREVIOUS_SYNC)
             .setAudioAttributes(audioAttributes, true)
             .build()
 
@@ -532,6 +544,16 @@ class PlayerActivity : ComponentActivity() {
 
         player.setVideoSurfaceView(surfaceView)
         player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                currentVideoDecoderName = decoderName
+                updateTrackMetadata(player)
+            }
+
             override fun onAudioDecoderInitialized(
                 eventTime: AnalyticsListener.EventTime,
                 decoderName: String,
@@ -540,6 +562,15 @@ class PlayerActivity : ComponentActivity() {
             ) {
                 currentAudioDecoderName = decoderName
                 updateTrackMetadata(player)
+            }
+
+            override fun onDroppedVideoFrames(
+                eventTime: AnalyticsListener.EventTime,
+                droppedFrames: Int,
+                elapsedMs: Long,
+            ) {
+                totalDroppedFrames += droppedFrames
+                uiState.update { it.copy(droppedFrames = totalDroppedFrames) }
             }
         })
         player.addListener(object : Player.Listener {
@@ -579,6 +610,10 @@ class PlayerActivity : ComponentActivity() {
                     updateTrackMetadata(player)
                     scheduleHudAutoHide()
                 }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                syncStateFromPlayer(player)
             }
 
             override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
@@ -630,6 +665,7 @@ class PlayerActivity : ComponentActivity() {
                 uiState.update {
                     it.copy(
                         phase = PlaybackUiPhase.ERROR,
+                        showPlayButton = true,
                         isPlaying = false,
                         errorCode = error.errorCodeName,
                         errorMessage = detail,
@@ -644,9 +680,17 @@ class PlayerActivity : ComponentActivity() {
         uiState.update {
             it.copy(
                 phase = PlaybackUiPhase.PREPARING,
+                showPlayButton = false,
                 errorCode = null,
                 errorMessage = null,
                 trackSupportSummary = "",
+                videoDecoderName = "",
+                audioDecoderName = "",
+                droppedFrames = 0,
+                seekModeLabel = SEEK_MODE_LABEL,
+                seekPreviewMs = null,
+                seekDeltaMs = 0L,
+                isScrubbing = false,
                 hudVisible = true,
             )
         }
@@ -679,12 +723,20 @@ class PlayerActivity : ComponentActivity() {
             playbackSuppressionReason = player.playbackSuppressionReason,
             hasError = currentErrorCode != null,
         )
+        // 严格采用 Media3 官方标准意图判定 Util.shouldShowPlayButton(player)：
+        // 只要用户意图播放（playWhenReady == true 且未结束/未报错），缓冲期间按钮始终保持「暂停」图标。
+        val showPlay = if (currentErrorCode != null) {
+            true
+        } else {
+            Util.shouldShowPlayButton(player)
+        }
         val pos = player.currentPosition.coerceAtLeast(0L)
         val buffered = player.bufferedPosition.coerceAtLeast(0L)
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
         uiState.update {
             it.copy(
                 phase = phase,
+                showPlayButton = showPlay,
                 isPlaying = player.isPlaying,
                 positionMs = pos,
                 bufferedPositionMs = buffered,
@@ -743,13 +795,7 @@ class PlayerActivity : ComponentActivity() {
 
         val audioMime = af?.sampleMimeType?.substringAfter('/').orEmpty()
         val audioCh = if ((af?.channelCount ?: 0) > 0) "${af!!.channelCount}ch" else ""
-        val decLower = currentAudioDecoderName.lowercase()
-        val decMode = when {
-            decLower.contains("ffmpeg") -> "FFmpeg软解"
-            decLower.isEmpty() -> ""
-            decLower.contains("c2.android") || decLower.contains("omx.google") -> "系统软解"
-            else -> "硬解/直通"
-        }
+        val decMode = classifyDecoderLabel(currentAudioDecoderName)
         val audioSummary = listOf(audioMime, audioCh, decMode).filter { it.isNotBlank() }.joinToString(" · ")
 
         val activeSubIsAss = uiState.value.subtitleTracks.any {
@@ -762,6 +808,8 @@ class PlayerActivity : ComponentActivity() {
                 videoHeight = h,
                 frameRate = fps,
                 videoCodecFull = codecFull,
+                videoDecoderName = currentVideoDecoderName,
+                audioDecoderName = currentAudioDecoderName,
                 resolutionBadge = resBadge,
                 videoCodecBadge = shortCodec,
                 hdrBadge = hdrBadge,
@@ -880,13 +928,9 @@ class PlayerActivity : ComponentActivity() {
 
     private fun togglePlayPause() {
         val player = exoPlayer ?: return
-        if (player.isPlaying) {
-            player.pause()
-            showCenterPulse("⏸")
-        } else {
-            player.play()
-            showCenterPulse("▶")
-        }
+        val wasShowingPlay = Util.shouldShowPlayButton(player)
+        Util.handlePlayPauseButtonAction(player)
+        showCenterPulse(if (wasShowingPlay) "play" else "pause")
         syncStateFromPlayer(player)
         scheduleHudAutoHide()
     }
@@ -899,30 +943,60 @@ class PlayerActivity : ComponentActivity() {
 
     private fun accumulateSeek(deltaMs: Long) {
         val player = exoPlayer ?: return
-        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: Long.MAX_VALUE
-        val base = pendingSeekTargetMs ?: player.currentPosition.coerceAtLeast(0L)
-        val target = (base + deltaMs).coerceIn(0L, dur)
-        pendingSeekTargetMs = target
-        pendingSeekDeltaMs += deltaMs
-        uiState.update { it.copy(seekPreviewMs = target, seekDeltaMs = pendingSeekDeltaMs) }
+        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        val target = seekStateMachine.step(
+            currentPositionMs = player.currentPosition.coerceAtLeast(0L),
+            durationMs = dur,
+            stepDeltaMs = deltaMs,
+        )
+        uiState.update {
+            it.copy(
+                seekPreviewMs = target,
+                seekDeltaMs = seekStateMachine.deltaMs,
+                isScrubbing = true,
+            )
+        }
+        // 拖动期间暂停 HUD 自动隐藏，防抖窗到期后仅执行单次 seekTo
+        mainHandler.removeCallbacks(hideHudRunnable)
         mainHandler.removeCallbacks(seekCommitRunnable)
         mainHandler.postDelayed(seekCommitRunnable, SEEK_COMMIT_DEBOUNCE_MS)
     }
 
     private fun commitPendingSeek() {
-        val target = pendingSeekTargetMs ?: return
-        pendingSeekTargetMs = null
-        pendingSeekDeltaMs = 0L
-        exoPlayer?.seekTo(target)
-        uiState.update { it.copy(seekPreviewMs = null, seekDeltaMs = 0L) }
+        val target = seekStateMachine.consumeCommit() ?: return
+        val player = exoPlayer
+        uiState.update {
+            it.copy(
+                positionMs = target,
+                seekPreviewMs = null,
+                seekDeltaMs = 0L,
+                isScrubbing = false,
+            )
+        }
+        player?.seekTo(target)
         scheduleHudAutoHide()
+    }
+
+    private fun cancelPendingSeek(): Boolean {
+        mainHandler.removeCallbacks(seekCommitRunnable)
+        val cancelled = seekStateMachine.cancel()
+        if (cancelled) {
+            uiState.update {
+                it.copy(
+                    seekPreviewMs = null,
+                    seekDeltaMs = 0L,
+                    isScrubbing = false,
+                )
+            }
+            scheduleHudAutoHide()
+        }
+        return cancelled
     }
 
     private fun scheduleHudAutoHide() {
         mainHandler.removeCallbacks(hideHudRunnable)
-        if (uiState.value.drawer == PlayerDrawerKind.NONE &&
-            uiState.value.phase == PlaybackUiPhase.PLAYING
-        ) {
+        val st = uiState.value
+        if (shouldScheduleHudAutoHide(st.phase, st.drawer, seekStateMachine.isScrubbing, st.hudVisible)) {
             mainHandler.postDelayed(hideHudRunnable, HUD_AUTO_HIDE_MS)
         }
     }
@@ -937,7 +1011,9 @@ class PlayerActivity : ComponentActivity() {
             startPositionMs = pos,
         )
         if (!ok) {
-            uiState.update { it.copy(statusHint = "未检测到可用的外部视频播放器") }
+            uiState.update {
+                it.copy(statusHint = "未检测到外部播放器，可安装 VLC / Nova / MX / JustPlayer / Kodi")
+            }
         }
     }
 
@@ -953,6 +1029,7 @@ class PlayerActivity : ComponentActivity() {
                             uiState.update { it.copy(drawer = PlayerDrawerKind.NONE) }
                             scheduleHudAutoHide()
                         }
+                        cancelPendingSeek() -> Unit
                         st.hudVisible -> {
                             mainHandler.removeCallbacks(hideHudRunnable)
                             uiState.update { it.copy(hudVisible = false) }
@@ -988,29 +1065,77 @@ class PlayerActivity : ComponentActivity() {
                     }
                     return true
                 }
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_PLAY,
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
                     if (event.repeatCount == 0) togglePlayPause()
                     return true
                 }
-                else -> scheduleHudAutoHide()
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    accumulateSeek(10_000L)
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    accumulateSeek(-10_000L)
+                    return true
+                }
+                else -> {
+                    if (!seekStateMachine.isScrubbing) {
+                        scheduleHudAutoHide()
+                    }
+                }
             }
+            // 严格放行给 Compose 焦点树（SeekBar 自己消费左右方向键与确定键）
             return super.onKeyDown(keyCode, event)
         }
 
-        // HUD 隐藏时的纯遥控器快捷键
+        // HUD 隐藏态快捷遥控（移植 Wholphin PlaybackKeyHandler 范式）
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+            KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (event.repeatCount == 0) {
+                    if (seekStateMachine.isScrubbing) {
+                        mainHandler.removeCallbacks(seekCommitRunnable)
+                        commitPendingSeek()
+                    } else {
+                        togglePlayPause()
+                    }
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
                 if (event.repeatCount == 0) togglePlayPause()
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_LEFT -> {
-                accumulateSeek(-10_000L)
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                val dur = exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                val mult = if (event.repeatCount > 0) {
+                    calculateSeekAccelerationMultiplier(
+                        repeatCount = (event.repeatCount - HOLD_TO_SEEK_REPEAT_START_COUNT).coerceAtLeast(0),
+                        durationMs = dur,
+                    )
+                } else {
+                    1
+                }
+                accumulateSeek(-10_000L * mult)
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                accumulateSeek(10_000L)
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                val dur = exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                val mult = if (event.repeatCount > 0) {
+                    calculateSeekAccelerationMultiplier(
+                        repeatCount = (event.repeatCount - HOLD_TO_SEEK_REPEAT_START_COUNT).coerceAtLeast(0),
+                        durationMs = dur,
+                    )
+                } else {
+                    1
+                }
+                accumulateSeek(10_000L * mult)
                 return true
             }
             KeyEvent.KEYCODE_DPAD_UP,
@@ -1037,10 +1162,10 @@ class PlayerActivity : ComponentActivity() {
         if (!st.hudVisible &&
             st.drawer == PlayerDrawerKind.NONE &&
             st.phase != PlaybackUiPhase.ERROR &&
-            (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+            (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_REWIND || keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
         ) {
-            mainHandler.removeCallbacks(seekCommitRunnable)
-            commitPendingSeek()
+            // 绝不在 KeyUp 时立即 seekTo，保留防抖窗让连按累加并避免高频 Seek 引发缓冲与花屏
             return true
         }
         return super.onKeyUp(keyCode, event)
@@ -1098,6 +1223,7 @@ class PlayerActivity : ComponentActivity() {
         hasClosed = true
 
         mainHandler.removeCallbacksAndMessages(null)
+        seekStateMachine.cancel()
         PlayerBridge.unregisterActivePlayer(closeAction)
 
         val player = exoPlayer

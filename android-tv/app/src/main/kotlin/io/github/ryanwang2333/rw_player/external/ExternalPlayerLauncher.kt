@@ -2,7 +2,9 @@ package io.github.ryanwang2333.rw_player.external
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import io.github.ryanwang2333.rw_player.proxy.ProxyKeepAliveService
 
 /**
@@ -26,32 +28,88 @@ object ExternalPlayerLauncher {
         title: String,
         fileName: String,
         startPositionMs: Long,
+        preferredPackage: String? = null,
     ): Boolean {
         val cleanUrl = url.trim()
         if (cleanUrl.isEmpty()) return false
 
         val mime = resolveMimeType(cleanUrl, fileName)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse(cleanUrl), mime)
-            // MX / JustPlayer / Nova 协议
-            putExtra("title", title)
-            if (startPositionMs > 0L) {
-                putExtra("position", startPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        val baseIntent = buildViewIntent(cleanUrl, mime, title, startPositionMs)
+        var candidates = queryExternalCandidates(activity.packageManager, baseIntent, activity.packageName)
+
+        // 若精确 MIME（如 video/x-matroska）查不到播放器，回退至通用 video/* 再查一次
+        if (candidates.isEmpty() && mime != "video/*") {
+            val fallbackIntent = buildViewIntent(cleanUrl, "video/*", title, startPositionMs)
+            candidates = queryExternalCandidates(activity.packageManager, fallbackIntent, activity.packageName)
+            if (candidates.isNotEmpty()) {
+                return launchResolved(activity, fallbackIntent, candidates, preferredPackage)
             }
-            putExtra("return_result", true)
-            // VLC 协议
-            putExtra("from_start", false)
-            // 严禁 FLAG_ACTIVITY_NEW_TASK
         }
 
-        val resolved = intent.resolveActivity(activity.packageManager) ?: return false
-        if (resolved.packageName == activity.packageName) {
+        if (candidates.isEmpty()) {
             return false
+        }
+
+        return launchResolved(activity, baseIntent, candidates, preferredPackage)
+    }
+
+    private fun buildViewIntent(
+        cleanUrl: String,
+        mime: String,
+        title: String,
+        startPositionMs: Long,
+    ): Intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(Uri.parse(cleanUrl), mime)
+        // MX / JustPlayer / Nova 协议
+        putExtra("title", title)
+        if (startPositionMs > 0L) {
+            putExtra("position", startPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        }
+        putExtra("return_result", true)
+        // VLC 协议
+        putExtra("from_start", false)
+        // 严禁 FLAG_ACTIVITY_NEW_TASK
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryExternalCandidates(
+        pm: PackageManager,
+        intent: Intent,
+        ownPackage: String,
+    ): List<String> {
+        val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+        } else {
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+        return list
+            .mapNotNull { it.activityInfo?.packageName }
+            .filter { it.isNotBlank() && it != ownPackage }
+            .distinct()
+    }
+
+    private fun launchResolved(
+        activity: Activity,
+        intent: Intent,
+        candidates: List<String>,
+        preferredPackage: String?,
+    ): Boolean {
+        val targetIntent = when {
+            !preferredPackage.isNullOrBlank() && candidates.contains(preferredPackage) -> {
+                intent.apply { setPackage(preferredPackage) }
+            }
+            candidates.size == 1 -> {
+                intent.apply { setPackage(candidates.first()) }
+            }
+            else -> {
+                // 严禁对 chooser 或子 intent 附加 FLAG_ACTIVITY_NEW_TASK
+                Intent.createChooser(intent, "选择外部播放器")
+            }
         }
 
         ProxyKeepAliveService.start(activity)
         return try {
-            activity.startActivityForResult(intent, REQUEST_CODE_EXTERNAL_PLAYER)
+            activity.startActivityForResult(targetIntent, REQUEST_CODE_EXTERNAL_PLAYER)
             true
         } catch (_: Exception) {
             ProxyKeepAliveService.stop(activity)
