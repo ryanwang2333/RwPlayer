@@ -72,6 +72,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import io.github.ryanwang2333.rw_player.ui.focus.LocalRwTvRowNav
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
+import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 import kotlinx.coroutines.launch
 
 /**
@@ -141,15 +142,15 @@ class DoubleBackExitTracker(
     }
 }
 
-private val DefaultFieldBg = Color(0xFF1A2232)
-private val DefaultFieldFocusedBg = Color(0xFF202B40)
-private val DefaultFieldBorder = Color(0xFF253046)
-private val DefaultDialogBg = Color(0xFF131924)
-private val DefaultFocusAccent = Color(0xFF38BDF8)
-private val DefaultConfirmAccent = Color(0xFF34D399)
-private val DefaultTextPrimary = Color(0xFFF1F5F9)
-private val DefaultTextSecondary = Color(0xFF94A3B8)
-private val DefaultToastBg = Color(0xE6141A26)
+private val DefaultFieldBg = RwTvColors.SurfaceLow
+private val DefaultFieldFocusedBg = RwTvColors.SurfaceHigh
+private val DefaultFieldBorder = RwTvColors.RimBorder
+private val DefaultDialogBg = RwTvColors.SurfaceLow
+private val DefaultFocusAccent = RwTvColors.Primary
+private val DefaultConfirmAccent = RwTvColors.StatusOnline
+private val DefaultTextPrimary = RwTvColors.OnSurface
+private val DefaultTextSecondary = RwTvColors.OnSurfaceVariant
+private val DefaultToastBg = Color(0xEB191B23)
 
 /**
  * Android TV 标准极简输入组件（Step 2.2）：
@@ -238,7 +239,7 @@ fun RwTvTextField(
                         false
                     }
                 },
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = DefaultFieldBg,
                 focusedContainerColor = DefaultFieldFocusedBg,
@@ -258,7 +259,7 @@ fun RwTvTextField(
             ) {
                 Text(
                     text = if (displayValue.isNotEmpty()) displayValue else placeholder,
-                    color = if (displayValue.isEmpty()) Color(0xFF475569) else DefaultTextPrimary,
+                    color = if (displayValue.isEmpty()) RwTvColors.TextMuted else DefaultTextPrimary,
                     fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -362,17 +363,17 @@ private fun TvNativeEditDialog(
                         }
                         val bgDrawable = GradientDrawable().apply {
                             shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dp(8f).toFloat()
-                            setColor(AndroidColor.parseColor("#FF0F172A"))
-                            setStroke(dp(2f), AndroidColor.parseColor("#FF38BDF8"))
+                            cornerRadius = dp(10f).toFloat()
+                            setColor(AndroidColor.parseColor("#FF1D1F27"))
+                            setStroke(dp(2f), AndroidColor.parseColor("#FFB4C5FF"))
                         }
                         EditText(ctx).apply {
                             isSingleLine = true
                             maxLines = 1
                             gravity = Gravity.CENTER_VERTICAL
                             background = bgDrawable
-                            setTextColor(AndroidColor.parseColor("#FFF8FAFC"))
-                            setHintTextColor(AndroidColor.parseColor("#FF64748B"))
+                            setTextColor(AndroidColor.parseColor("#FFE1E2ED"))
+                            setHintTextColor(AndroidColor.parseColor("#FF8D90A0"))
                             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                             setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
                             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
@@ -510,22 +511,23 @@ fun RwTvActionButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
+        shape = ButtonDefaults.shape(shape = RoundedCornerShape(999.dp)),
         colors = ButtonDefaults.colors(
-            containerColor = if (selected) accent.copy(alpha = 0.22f) else Color(0xFF1A2232),
+            containerColor = if (selected) accent.copy(alpha = 0.22f) else RwTvColors.SurfaceHigh,
             contentColor = if (selected) Color.White else DefaultTextPrimary,
             focusedContainerColor = accent,
-            focusedContentColor = Color(0xFF04111D),
+            focusedContentColor = RwTvColors.SurfaceLowest,
         ),
         border = ButtonDefaults.border(
             border = Border(
                 border = BorderStroke(
                     width = if (selected) 1.5.dp else 1.dp,
-                    color = if (selected) accent else accent.copy(alpha = 0.50f),
+                    color = if (selected) accent else RwTvColors.RimBorderStrong,
                 ),
             ),
-            focusedBorder = Border(border = BorderStroke(2.5.dp, Color.White)),
+            focusedBorder = Border(border = BorderStroke(2.dp, Color.White)),
         ),
-        scale = ButtonDefaults.scale(focusedScale = 1.05f),
+        scale = ButtonDefaults.scale(focusedScale = 1.04f),
     ) {
         Text(
             text = label,

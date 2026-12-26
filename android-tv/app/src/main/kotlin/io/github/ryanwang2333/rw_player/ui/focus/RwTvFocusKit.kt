@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 
 /**
  * 纯 Kotlin 行级纵向拓扑模型（无 Compose 依赖，便于 JVM 单元测试）。
@@ -289,10 +290,10 @@ fun Modifier.rwHorizontalBoundary(
     }
 }
 
-private val InfoCardBg = Color(0xFF131823)
-private val InfoCardFocusedBg = Color(0xFF172030)
-private val InfoCardBorder = Color(0xFF253046)
-private val InfoCardFocusBorder = Color(0xFF38BDF8)
+private val InfoCardBg = RwTvColors.SurfaceLow
+private val InfoCardFocusedBg = RwTvColors.SurfaceHigh
+private val InfoCardBorder = RwTvColors.RimBorder
+private val InfoCardFocusBorder = RwTvColors.Primary
 
 /**
  * 零不可达只读信息卡片：
