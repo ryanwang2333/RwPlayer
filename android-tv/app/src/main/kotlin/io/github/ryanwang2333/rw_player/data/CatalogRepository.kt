@@ -140,8 +140,41 @@ data class RwCatalog(
     val version: Int = 1,
     val generatedAt: String? = null,
     val imageBaseUrl: String = "",
+    val catalogUrl: String? = null,
     val items: List<CatalogItem> = emptyList(),
-)
+) {
+    /** 1:1 对齐桌面端 `RwCatalog.resolveImageUrl`：支持绝对 URL、`image_base_url` 与相对 `catalogUrl` 拼接。 */
+    fun resolveImageUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            return trimmed
+        }
+        val relPath = trimmed.trimStart('/')
+        val base = imageBaseUrl.trim()
+        val effectiveCatalogUri = catalogUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { URI(it) }.getOrNull() }
+
+        if (base.isNotEmpty()) {
+            if (base.startsWith("http://", true) || base.startsWith("https://", true)) {
+                val normBase = if (base.endsWith('/')) base else "$base/"
+                return runCatching { URI(normBase).resolve(relPath).toString() }.getOrNull()
+            }
+            if (effectiveCatalogUri != null) {
+                val normBase = if (base.endsWith('/')) base else "$base/"
+                val baseUri = if (normBase.startsWith('/')) {
+                    runCatching {
+                        URI(effectiveCatalogUri.scheme, null, effectiveCatalogUri.host, effectiveCatalogUri.port, normBase, null, null)
+                    }.getOrNull()
+                } else {
+                    runCatching { effectiveCatalogUri.resolve(normBase) }.getOrNull()
+                }
+                return baseUri?.let { runCatching { it.resolve(relPath).toString() }.getOrNull() }
+            }
+        }
+        return effectiveCatalogUri?.let { runCatching { it.resolve(relPath).toString() }.getOrNull() }
+    }
+}
 
 enum class CatalogSourceKind {
     NONE,
@@ -531,7 +564,7 @@ class CatalogRepository(
                     errorMessage = "拉取索引失败（HTTP $code）",
                 )
                 else -> CatalogSyncResult(
-                    catalog = parseCatalogJson(body, requireV1 = requireV1),
+                    catalog = parseCatalogJson(body, requireV1 = requireV1).copy(catalogUrl = url),
                     sourceKind = kind,
                     catalogUrl = url,
                     refreshedToken = refreshedToken,

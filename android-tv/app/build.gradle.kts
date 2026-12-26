@@ -157,6 +157,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0")
 
+    // Coil 图片加载（TV 内存分档硬控，复用 OkHttpClient）
+    implementation("io.coil-kt:coil-compose:2.7.0")
+
     // Media3 + Jellyfin FFmpeg 软解扩展 + libass 特效字幕
     val media3Version = "1.11.2"
     implementation("androidx.media3:media3-exoplayer:$media3Version")

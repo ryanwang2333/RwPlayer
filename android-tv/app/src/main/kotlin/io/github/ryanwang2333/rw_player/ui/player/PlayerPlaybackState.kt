@@ -19,6 +19,22 @@ enum class PlayerDrawerKind {
     SPEED,
 }
 
+/**
+ * 底部操作排来源按钮标识（Step 3 收尾精修）：
+ * - 打开音轨/字幕/倍速抽屉时记录来源按钮，关闭抽屉回到控制层时精准归还焦点；
+ * - 原地点击「统计」等开关按钮时严禁重置焦点。
+ */
+enum class ControlButtonId {
+    PLAY_PAUSE,
+    PREV,
+    NEXT,
+    AUDIO,
+    SUBTITLE,
+    SPEED,
+    STATS,
+    EXTERNAL,
+}
+
 data class TrackOption(
     val id: String,
     val label: String,
@@ -64,6 +80,8 @@ data class PlayerOverlayState(
     val afrMode: String = "seamless",
     val warningBanner: String? = null,
     val statusHint: String? = null,
+    val exitHintVisible: Boolean = false,
+    val exitHintMessage: String = "再按一次返回键退出播放",
     val errorCode: String? = null,
     val errorMessage: String? = null,
     val trackSupportSummary: String = "",
@@ -73,6 +91,7 @@ data class PlayerOverlayState(
     val hasNextEpisode: Boolean = false,
     val hudVisible: Boolean = true,
     val drawer: PlayerDrawerKind = PlayerDrawerKind.NONE,
+    val lastDrawerSourceButton: ControlButtonId? = null,
     val showStats: Boolean = false,
     val centerPulseIcon: String? = null,
 ) {
@@ -172,10 +191,7 @@ fun calculateSeekAccelerationMultiplier(
 }
 
 /**
- * Wholphin 式防抖 Seek 状态机（纯 Kotlin，可完整 JVM 单测）：
- * - 连按/长按 ←/→ 时只累加本地预览目标点 `previewPositionMs` 与总偏移 `deltaMs`，不触发高频 `seekTo`；
- * - 取消（`cancel()`）时清空预览并回到原位，零副作用；
- * - 确认键或防抖窗口到期调用 `consumeCommit()`，只返回 1 次精准目标位置。
+ * Wholphin 式防抖 Seek 状态机（纯 Kotlin，可完整 JVM 单测）。
  */
 class DebouncedSeekStateMachine {
     var previewPositionMs: Long? = null
@@ -220,16 +236,51 @@ class DebouncedSeekStateMachine {
 enum class HudFocusTarget {
     NONE,
     PLAY_BUTTON,
+    CONTROL_BUTTON,
     DRAWER,
     RETRY_BUTTON,
 }
 
+data class PlayerFocusDirective(
+    val target: HudFocusTarget,
+    val controlButtonId: ControlButtonId? = null,
+)
+
 /**
- * HUD 焦点落点策略（纯 Kotlin，可完整 JVM 单测）：
- * - 铁律：仅在「隐藏 → 首次显示」、进入 ERROR、打开选单抽屉、或从选单关闭返回控制层时请求一次焦点；
- * - HUD 已经可见期间，任何 `BUFFERING`/`PLAYING`/`PAUSED` 状态变更、进度刷新、轨道更新均返回 `NONE`，
- *   彻底根治用户在进度条拖动时焦点被强行拽回播放按钮的致命问题！
+ * 播放器 HUD 焦点落点策略（纯 Kotlin，可完整 JVM 单测）：
+ * - 铁律 1：仅在「隐藏 → 首次显示」、进入 ERROR、打开选单抽屉、或从选单关闭返回控制层时请求一次焦点；
+ * - 铁律 2：关闭抽屉回到控制层时，焦点精准归还给 `lastDrawerSourceButton`（例如从「倍速」进抽屉，返回仍在「倍速」）；
+ * - 铁律 3：HUD 已可见期间任何 `BUFFERING`/`PLAYING`/`PAUSED` 状态变更、点击「统计」原地切换等均返回 `NONE`。
  */
+fun resolveHudFocusDirective(
+    prevPhase: PlaybackUiPhase,
+    nextPhase: PlaybackUiPhase,
+    prevHudVisible: Boolean,
+    nextHudVisible: Boolean,
+    prevDrawer: PlayerDrawerKind,
+    nextDrawer: PlayerDrawerKind,
+    lastDrawerSourceButton: ControlButtonId? = null,
+): PlayerFocusDirective = when {
+    nextPhase == PlaybackUiPhase.ERROR && prevPhase != PlaybackUiPhase.ERROR ->
+        PlayerFocusDirective(HudFocusTarget.RETRY_BUTTON)
+    nextPhase == PlaybackUiPhase.ERROR ->
+        PlayerFocusDirective(HudFocusTarget.NONE)
+    nextDrawer != PlayerDrawerKind.NONE && nextDrawer != prevDrawer ->
+        PlayerFocusDirective(HudFocusTarget.DRAWER)
+    nextDrawer != PlayerDrawerKind.NONE ->
+        PlayerFocusDirective(HudFocusTarget.NONE)
+    !prevHudVisible && nextHudVisible ->
+        PlayerFocusDirective(HudFocusTarget.CONTROL_BUTTON, ControlButtonId.PLAY_PAUSE)
+    prevDrawer != PlayerDrawerKind.NONE && nextHudVisible ->
+        PlayerFocusDirective(
+            HudFocusTarget.CONTROL_BUTTON,
+            lastDrawerSourceButton ?: ControlButtonId.PLAY_PAUSE,
+        )
+    else ->
+        PlayerFocusDirective(HudFocusTarget.NONE)
+}
+
+/** 兼容旧单测入口。 */
 fun resolveHudFocusTarget(
     prevPhase: PlaybackUiPhase,
     nextPhase: PlaybackUiPhase,
@@ -237,14 +288,48 @@ fun resolveHudFocusTarget(
     nextHudVisible: Boolean,
     prevDrawer: PlayerDrawerKind,
     nextDrawer: PlayerDrawerKind,
-): HudFocusTarget = when {
-    nextPhase == PlaybackUiPhase.ERROR && prevPhase != PlaybackUiPhase.ERROR -> HudFocusTarget.RETRY_BUTTON
-    nextPhase == PlaybackUiPhase.ERROR -> HudFocusTarget.NONE
-    nextDrawer != PlayerDrawerKind.NONE && nextDrawer != prevDrawer -> HudFocusTarget.DRAWER
-    nextDrawer != PlayerDrawerKind.NONE -> HudFocusTarget.NONE
-    !prevHudVisible && nextHudVisible -> HudFocusTarget.PLAY_BUTTON
-    prevDrawer != PlayerDrawerKind.NONE && nextHudVisible -> HudFocusTarget.PLAY_BUTTON
-    else -> HudFocusTarget.NONE
+): HudFocusTarget {
+    val directive = resolveHudFocusDirective(
+        prevPhase = prevPhase,
+        nextPhase = nextPhase,
+        prevHudVisible = prevHudVisible,
+        nextHudVisible = nextHudVisible,
+        prevDrawer = prevDrawer,
+        nextDrawer = nextDrawer,
+        lastDrawerSourceButton = null,
+    )
+    return if (directive.target == HudFocusTarget.CONTROL_BUTTON) {
+        HudFocusTarget.PLAY_BUTTON
+    } else {
+        directive.target
+    }
+}
+
+/**
+ * 播放器返回键行为枚举（纯 Kotlin，可完整 JVM 单测）。
+ */
+enum class PlayerBackAction {
+    EXIT_DIRECT,
+    CLOSE_DRAWER,
+    CANCEL_SEEK,
+    HIDE_HUD,
+    SHOW_EXIT_PROMPT,
+    EXIT_CONFIRMED,
+}
+
+fun resolvePlayerBackAction(
+    phase: PlaybackUiPhase,
+    drawer: PlayerDrawerKind,
+    isScrubbing: Boolean,
+    hudVisible: Boolean,
+    isSecondBackWithinWindow: Boolean,
+): PlayerBackAction = when {
+    phase == PlaybackUiPhase.ERROR -> PlayerBackAction.EXIT_DIRECT
+    drawer != PlayerDrawerKind.NONE -> PlayerBackAction.CLOSE_DRAWER
+    isScrubbing -> PlayerBackAction.CANCEL_SEEK
+    hudVisible -> PlayerBackAction.HIDE_HUD
+    isSecondBackWithinWindow -> PlayerBackAction.EXIT_CONFIRMED
+    else -> PlayerBackAction.SHOW_EXIT_PROMPT
 }
 
 /**

@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -53,10 +54,17 @@ import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
+import io.github.ryanwang2333.rw_player.data.AppSettings
+import io.github.ryanwang2333.rw_player.data.OpenListClient
+import io.github.ryanwang2333.rw_player.data.ProxySessionCoordinator
+import io.github.ryanwang2333.rw_player.data.SettingsRepository
 import io.github.ryanwang2333.rw_player.device.TvCapabilityProbe
 import io.github.ryanwang2333.rw_player.external.ExternalPlayerLauncher
+import io.github.ryanwang2333.rw_player.ui.components.DoubleBackExitTracker
+import io.github.ryanwang2333.rw_player.ui.player.ControlButtonId
 import io.github.ryanwang2333.rw_player.ui.player.DebouncedSeekStateMachine
 import io.github.ryanwang2333.rw_player.ui.player.HOLD_TO_SEEK_REPEAT_START_COUNT
+import io.github.ryanwang2333.rw_player.ui.player.PlayerBackAction
 import io.github.ryanwang2333.rw_player.ui.player.PlaybackOverlay
 import io.github.ryanwang2333.rw_player.ui.player.PlaybackUiPhase
 import io.github.ryanwang2333.rw_player.ui.player.PlayerDrawerKind
@@ -67,9 +75,15 @@ import io.github.ryanwang2333.rw_player.ui.player.classifyDecoderLabel
 import io.github.ryanwang2333.rw_player.ui.player.formatResolutionBadge
 import io.github.ryanwang2333.rw_player.ui.player.formatShortCodecBadge
 import io.github.ryanwang2333.rw_player.ui.player.resolvePlaybackPhase
+import io.github.ryanwang2333.rw_player.ui.player.resolvePlayerBackAction
 import io.github.ryanwang2333.rw_player.ui.player.shouldScheduleHudAutoHide
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 
 /**
@@ -94,11 +108,14 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_HDR_MODE = "hdrMode"
         const val EXTRA_AFR_MODE = "afrMode"
         const val EXTRA_EXTERNAL_SUBTITLES_JSON = "externalSubtitlesJson"
+        const val EXTRA_PLAYLIST_JSON = "playlistJson"
+        const val EXTRA_PLAYLIST_INDEX = "playlistIndex"
 
         private const val PROGRESS_INTERVAL_MS = 500L
         private const val HUD_AUTO_HIDE_MS = 4_000L
         private const val PULSE_HIDE_MS = 850L
         private const val SEEK_COMMIT_DEBOUNCE_MS = 400L
+        private const val EXIT_HINT_HIDE_MS = 2_000L
         private const val SEEK_MODE_LABEL = "PREVIOUS_SYNC"
 
         private const val LOW_MEM_BUFFER_BYTES = 24 * 1024 * 1024
@@ -136,8 +153,23 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val uiState = MutableStateFlow(PlayerOverlayState())
     private val seekStateMachine = DebouncedSeekStateMachine()
+    private val exitTracker = DoubleBackExitTracker(windowMs = EXIT_HINT_HIDE_MS)
+
+    private data class PlaylistEpisodeEntry(
+        val title: String,
+        val subtitle: String,
+        val filePath: String,
+        val sizeBytes: Long,
+    )
+
+    private var playlistEntries: List<PlaylistEpisodeEntry> = emptyList()
+    private var playlistIndex: Int = -1
+    private var switchingEpisode: Boolean = false
+    private var settingsSnapshot: AppSettings? = null
+    private var proxyCoordinator: ProxySessionCoordinator? = null
 
     private var exoPlayer: ExoPlayer? = null
     private var assController: SubtitleAssController? = null
@@ -184,6 +216,10 @@ class PlayerActivity : ComponentActivity() {
         uiState.update { it.copy(centerPulseIcon = null) }
     }
 
+    private val hideExitHintRunnable = Runnable {
+        uiState.update { it.copy(exitHintVisible = false) }
+    }
+
     private val seekCommitRunnable = Runnable {
         commitPendingSeek()
     }
@@ -223,6 +259,13 @@ class PlayerActivity : ComponentActivity() {
                 .ifEmpty { AfrController.MODE_SEAMLESS }
             externalSubtitlesJson = readStringExtraSafely(intent, EXTRA_EXTERNAL_SUBTITLES_JSON)
             startPositionMs = readLongExtraSafely(intent, EXTRA_START_POSITION_MS, 0L)
+            playlistEntries = parsePlaylistEntries(readStringExtraSafely(intent, EXTRA_PLAYLIST_JSON))
+            playlistIndex = readLongExtraSafely(intent, EXTRA_PLAYLIST_INDEX, 0L).toInt()
+                .let { idx -> if (playlistEntries.isNotEmpty()) idx.coerceIn(0, playlistEntries.lastIndex) else -1 }
+            if (playlistEntries.size > 1) {
+                settingsSnapshot = runCatching { SettingsRepository(this).load() }.getOrNull()
+                proxyCoordinator = ProxySessionCoordinator(OpenListClient())
+            }
 
             dvP5Supported = runCatching {
                 val hdrs = probe["hdrTypes"] as? List<*>
@@ -242,6 +285,8 @@ class PlayerActivity : ComponentActivity() {
                 hdrMode = hdrMode,
                 afrMode = afr.normalizedMode(),
                 seekModeLabel = SEEK_MODE_LABEL,
+                hasPrevEpisode = playlistIndex > 0,
+                hasNextEpisode = playlistIndex >= 0 && playlistIndex < playlistEntries.lastIndex,
                 hudVisible = true,
             )
 
@@ -404,9 +449,15 @@ class PlayerActivity : ComponentActivity() {
                         onSelectAudioTrack = { id -> selectAudioTrack(id) },
                         onSelectSubtitleTrack = { id -> selectSubtitleTrack(id) },
                         onSelectSpeed = { speed -> setPlaybackSpeed(speed) },
-                        onOpenDrawer = { kind ->
+                        onOpenDrawer = { kind, sourceButton ->
                             mainHandler.removeCallbacks(hideHudRunnable)
-                            uiState.update { it.copy(hudVisible = true, drawer = kind) }
+                            uiState.update {
+                                it.copy(
+                                    hudVisible = true,
+                                    drawer = kind,
+                                    lastDrawerSourceButton = sourceButton,
+                                )
+                            }
                         },
                         onCloseDrawer = {
                             uiState.update { it.copy(drawer = PlayerDrawerKind.NONE) }
@@ -416,8 +467,8 @@ class PlayerActivity : ComponentActivity() {
                             uiState.update { it.copy(showStats = !it.showStats) }
                             scheduleHudAutoHide()
                         },
-                        onPrevEpisode = {},
-                        onNextEpisode = {},
+                        onPrevEpisode = { switchEpisodeByOffset(-1) },
+                        onNextEpisode = { switchEpisodeByOffset(1) },
                         onOpenExternal = { openInExternalPlayer() },
                         onRetry = {
                             val resumeAt = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: startPositionMs
@@ -437,6 +488,79 @@ class PlayerActivity : ComponentActivity() {
         )
 
         setContentView(root)
+    }
+
+    private fun parsePlaylistEntries(rawJson: String): List<PlaylistEpisodeEntry> {
+        if (rawJson.isBlank()) return emptyList()
+        val list = mutableListOf<PlaylistEpisodeEntry>()
+        runCatching {
+            val arr = JSONArray(rawJson)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val path = obj.optString("filePath").trim()
+                if (path.isEmpty()) continue
+                list.add(
+                    PlaylistEpisodeEntry(
+                        title = obj.optString("title").trim(),
+                        subtitle = obj.optString("subtitle").trim(),
+                        filePath = path,
+                        sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L),
+                    ),
+                )
+            }
+        }
+        return list
+    }
+
+    private fun switchEpisodeByOffset(delta: Int) {
+        if (switchingEpisode || playlistEntries.isEmpty() || playlistIndex < 0) return
+        val nextIdx = playlistIndex + delta
+        if (nextIdx !in playlistEntries.indices) return
+        val coordinator = proxyCoordinator ?: return
+        val settings = settingsSnapshot ?: return
+        val target = playlistEntries[nextIdx]
+
+        switchingEpisode = true
+        uiState.update { it.copy(statusHint = "正在切换分集...") }
+        activityScope.launch {
+            try {
+                val streamRes = coordinator.registerStreamUrl(
+                    memoryTier = memoryTier,
+                    settings = settings,
+                    filePath = target.filePath,
+                    knownSize = target.sizeBytes,
+                )
+                val streamUrl = streamRes.getOrElse { err ->
+                    uiState.update { it.copy(statusHint = "切集失败：${err.message.orEmpty()}") }
+                    return@launch
+                }
+                val subJson = coordinator.resolveMatchingSubtitlesJson(
+                    memoryTier = memoryTier,
+                    settings = settings,
+                    videoFilePath = target.filePath,
+                )
+                if (hasClosed) return@launch
+                playlistIndex = nextIdx
+                mediaUrl = streamUrl
+                mediaTitle = target.title.ifBlank { mediaTitle }
+                mediaSubtitle = target.subtitle
+                mediaPath = target.filePath
+                externalSubtitlesJson = subJson
+                startPositionMs = 0L
+                uiState.update {
+                    it.copy(
+                        title = mediaTitle,
+                        subtitle = mediaSubtitle,
+                        statusHint = null,
+                        hasPrevEpisode = playlistIndex > 0,
+                        hasNextEpisode = playlistIndex < playlistEntries.lastIndex,
+                    )
+                }
+                initPlayer(forceStandardMode = assBypassed, resumePositionMs = 0L)
+            } finally {
+                switchingEpisode = false
+            }
+        }
     }
 
     private fun parseExternalSubtitles(): List<MediaItem.SubtitleConfiguration> {
@@ -1023,18 +1147,54 @@ class PlayerActivity : ComponentActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     val st = uiState.value
-                    when {
-                        st.phase == PlaybackUiPhase.ERROR -> closeAndFinish("error_back")
-                        st.drawer != PlayerDrawerKind.NONE -> {
+                    val isSecondBack = if (
+                        st.phase != PlaybackUiPhase.ERROR &&
+                        st.drawer == PlayerDrawerKind.NONE &&
+                        !seekStateMachine.isScrubbing &&
+                        !st.hudVisible
+                    ) {
+                        exitTracker.onBackPressed(SystemClock.elapsedRealtime()) ==
+                            DoubleBackExitTracker.Result.EXIT
+                    } else {
+                        exitTracker.reset()
+                        false
+                    }
+                    when (
+                        resolvePlayerBackAction(
+                            phase = st.phase,
+                            drawer = st.drawer,
+                            isScrubbing = seekStateMachine.isScrubbing,
+                            hudVisible = st.hudVisible,
+                            isSecondBackWithinWindow = isSecondBack,
+                        )
+                    ) {
+                        PlayerBackAction.EXIT_DIRECT -> closeAndFinish("error_back")
+                        PlayerBackAction.CLOSE_DRAWER -> {
                             uiState.update { it.copy(drawer = PlayerDrawerKind.NONE) }
                             scheduleHudAutoHide()
                         }
-                        cancelPendingSeek() -> Unit
-                        st.hudVisible -> {
+                        PlayerBackAction.CANCEL_SEEK -> {
+                            cancelPendingSeek()
+                        }
+                        PlayerBackAction.HIDE_HUD -> {
                             mainHandler.removeCallbacks(hideHudRunnable)
                             uiState.update { it.copy(hudVisible = false) }
                         }
-                        else -> closeAndFinish("back")
+                        PlayerBackAction.SHOW_EXIT_PROMPT -> {
+                            uiState.update {
+                                it.copy(
+                                    exitHintVisible = true,
+                                    exitHintMessage = "再按一次返回键退出播放",
+                                )
+                            }
+                            mainHandler.removeCallbacks(hideExitHintRunnable)
+                            mainHandler.postDelayed(hideExitHintRunnable, EXIT_HINT_HIDE_MS)
+                        }
+                        PlayerBackAction.EXIT_CONFIRMED -> {
+                            mainHandler.removeCallbacks(hideExitHintRunnable)
+                            uiState.update { it.copy(exitHintVisible = false) }
+                            closeAndFinish("back")
+                        }
                     }
                 }
             },
@@ -1223,6 +1383,7 @@ class PlayerActivity : ComponentActivity() {
         hasClosed = true
 
         mainHandler.removeCallbacksAndMessages(null)
+        activityScope.cancel()
         seekStateMachine.cancel()
         PlayerBridge.unregisterActivePlayer(closeAction)
 

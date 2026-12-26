@@ -28,33 +28,35 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
 
-private val CtrlAccent = Color(0xFF38BDF8)
+private val CtrlAccent = Color(0xFFB4C5FF)
 private val CtrlEmerald = Color(0xFF34D399)
 private val CtrlWarn = Color(0xFFFBBF24)
-private val CtrlInk = Color(0xFFF8FAFC)
-private val CtrlInkSub = Color(0xFFCBD5E1)
+private val CtrlInk = Color(0xFFE1E2ED)
+private val CtrlInkSub = Color(0xFFC3C6D7)
 
 /**
- * 移植自 Wholphin `PlaybackControls.kt` 的底部控制按钮排：
- * - 播放/暂停按钮严格使用 `state.showPlayButton`（对齐 Media3 `Util.shouldShowPlayButton`），
- *   缓冲期间绝不翻回「播放」图标；
- * - 清晰 D-Pad 上下/左右焦点拓扑：上移进入进度条，左右边界锁死不跑飞。
+ * 底部控制按钮排（Step 3 收尾精修）：
+ * - 每个按钮绑定独立 `FocusRequester`，关闭抽屉时精准归还来源按钮焦点；
+ * - 点击「统计」等原地开关按钮绝不重置焦点；
+ * - 播停图标严格绑定 `state.showPlayButton`（对齐 Media3 `Util.shouldShowPlayButton`）。
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun PlaybackActionRow(
     state: PlayerOverlayState,
-    playBtnFocus: FocusRequester,
+    buttonRequesters: Map<ControlButtonId, FocusRequester>,
     seekBarFocus: FocusRequester,
     onInteraction: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
-    onOpenDrawer: (PlayerDrawerKind) -> Unit,
+    onOpenDrawer: (PlayerDrawerKind, ControlButtonId) -> Unit,
     onToggleStats: () -> Unit,
     onOpenExternal: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    fun req(id: ControlButtonId): FocusRequester = buttonRequesters[id] ?: FocusRequester.Default
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -65,13 +67,12 @@ fun PlaybackActionRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 播放 / 暂停主按钮（意图态由 Util.shouldShowPlayButton 唯一驱动）
         PlaybackIconPillButton(
             label = if (state.showPlayButton) "播放" else "暂停",
             accent = CtrlAccent,
             isActive = !state.showPlayButton,
             modifier = Modifier
-                .focusRequester(playBtnFocus)
+                .focusRequester(req(ControlButtonId.PLAY_PAUSE))
                 .rwHorizontalBoundary(isFirst = true, isLast = false),
             icon = { color ->
                 if (state.showPlayButton) {
@@ -90,6 +91,7 @@ fun PlaybackActionRow(
             PlaybackIconPillButton(
                 label = "上一集",
                 accent = CtrlInkSub,
+                modifier = Modifier.focusRequester(req(ControlButtonId.PREV)),
                 icon = { color -> SkipPrevIcon(color = color, modifier = Modifier.size(17.dp)) },
                 onClick = {
                     onInteraction()
@@ -102,6 +104,7 @@ fun PlaybackActionRow(
             PlaybackIconPillButton(
                 label = "下一集",
                 accent = CtrlInkSub,
+                modifier = Modifier.focusRequester(req(ControlButtonId.NEXT)),
                 icon = { color -> SkipNextIcon(color = color, modifier = Modifier.size(17.dp)) },
                 onClick = {
                     onInteraction()
@@ -113,20 +116,22 @@ fun PlaybackActionRow(
         PlaybackIconPillButton(
             label = "音轨",
             accent = CtrlInkSub,
+            modifier = Modifier.focusRequester(req(ControlButtonId.AUDIO)),
             icon = { color -> AudioTrackIcon(color = color, modifier = Modifier.size(17.dp)) },
             onClick = {
                 onInteraction()
-                onOpenDrawer(PlayerDrawerKind.AUDIO)
+                onOpenDrawer(PlayerDrawerKind.AUDIO, ControlButtonId.AUDIO)
             },
         )
 
         PlaybackIconPillButton(
             label = "字幕",
             accent = CtrlInkSub,
+            modifier = Modifier.focusRequester(req(ControlButtonId.SUBTITLE)),
             icon = { color -> SubtitlesIcon(color = color, modifier = Modifier.size(17.dp)) },
             onClick = {
                 onInteraction()
-                onOpenDrawer(PlayerDrawerKind.SUBTITLE)
+                onOpenDrawer(PlayerDrawerKind.SUBTITLE, ControlButtonId.SUBTITLE)
             },
         )
 
@@ -134,10 +139,11 @@ fun PlaybackActionRow(
         PlaybackIconPillButton(
             label = speedStr,
             accent = CtrlInkSub,
+            modifier = Modifier.focusRequester(req(ControlButtonId.SPEED)),
             icon = { color -> SpeedIcon(color = color, modifier = Modifier.size(17.dp)) },
             onClick = {
                 onInteraction()
-                onOpenDrawer(PlayerDrawerKind.SPEED)
+                onOpenDrawer(PlayerDrawerKind.SPEED, ControlButtonId.SPEED)
             },
         )
 
@@ -145,6 +151,7 @@ fun PlaybackActionRow(
             label = if (state.showStats) "统计·开" else "统计",
             accent = if (state.showStats) CtrlEmerald else CtrlInkSub,
             isActive = state.showStats,
+            modifier = Modifier.focusRequester(req(ControlButtonId.STATS)),
             icon = { color -> StatsIcon(color = color, modifier = Modifier.size(17.dp)) },
             onClick = {
                 onInteraction()
@@ -167,7 +174,9 @@ fun PlaybackActionRow(
         PlaybackIconPillButton(
             label = "外部播放",
             accent = CtrlWarn,
-            modifier = Modifier.rwHorizontalBoundary(isFirst = false, isLast = true),
+            modifier = Modifier
+                .focusRequester(req(ControlButtonId.EXTERNAL))
+                .rwHorizontalBoundary(isFirst = false, isLast = true),
             icon = { color -> ExternalPlayerIcon(color = color, modifier = Modifier.size(16.dp)) },
             onClick = {
                 onInteraction()
@@ -192,16 +201,16 @@ fun PlaybackIconPillButton(
         modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(999.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isActive) accent.copy(alpha = 0.22f) else Color(0x99161E2C),
+            containerColor = if (isActive) accent.copy(alpha = 0.22f) else Color(0xB3191B23),
             focusedContainerColor = accent,
             contentColor = CtrlInk,
-            focusedContentColor = Color(0xFF06131E),
+            focusedContentColor = Color(0xFF0C0E16),
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (isActive) accent.copy(alpha = 0.55f) else Color(0x33FFFFFF),
+                    color = if (isActive) accent.copy(alpha = 0.55f) else Color(0x26FFFFFF),
                 ),
             ),
             focusedBorder = Border(border = BorderStroke(2.dp, Color.White)),

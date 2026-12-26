@@ -170,6 +170,7 @@ fun RwTvTextField(
     focusAccent: Color = DefaultFocusAccent,
     upTarget: FocusRequester? = null,
     downTarget: FocusRequester? = null,
+    onExitLeft: (() -> Unit)? = null,
     onEditingChange: (Boolean) -> Unit = {},
 ) {
     val rowNav = LocalRwTvRowNav.current
@@ -226,8 +227,16 @@ fun RwTvTextField(
                 .focusProperties {
                     up = resolvedUp ?: FocusRequester.Cancel
                     down = resolvedDown ?: FocusRequester.Cancel
-                    left = FocusRequester.Cancel
+                    left = if (onExitLeft == null) FocusRequester.Cancel else FocusRequester.Default
                     right = FocusRequester.Cancel
+                }
+                .onPreviewKeyEvent { ev ->
+                    if (onExitLeft != null && ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
+                        onExitLeft()
+                        true
+                    } else {
+                        false
+                    }
                 },
             shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
             colors = ClickableSurfaceDefaults.colors(

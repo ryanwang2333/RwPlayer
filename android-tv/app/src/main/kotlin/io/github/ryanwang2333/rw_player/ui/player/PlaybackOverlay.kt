@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
+import io.github.ryanwang2333.rw_player.ui.components.RwFloatingHintPill
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -84,7 +85,7 @@ fun PlaybackOverlay(
     onSelectAudioTrack: (String) -> Unit,
     onSelectSubtitleTrack: (String) -> Unit,
     onSelectSpeed: (Float) -> Unit,
-    onOpenDrawer: (PlayerDrawerKind) -> Unit,
+    onOpenDrawer: (PlayerDrawerKind, ControlButtonId) -> Unit,
     onCloseDrawer: () -> Unit,
     onToggleStats: () -> Unit,
     onPrevEpisode: () -> Unit,
@@ -94,7 +95,10 @@ fun PlaybackOverlay(
     onExit: () -> Unit,
 ) {
     val seekBarFocus = remember { FocusRequester() }
-    val playBtnFocus = remember { FocusRequester() }
+    val buttonRequesters = remember {
+        ControlButtonId.entries.associateWith { FocusRequester() }
+    }
+    val playBtnFocus = buttonRequesters.getValue(ControlButtonId.PLAY_PAUSE)
     val retryBtnFocus = remember { FocusRequester() }
     val drawerFirstFocus = remember { FocusRequester() }
 
@@ -106,31 +110,38 @@ fun PlaybackOverlay(
         }
     }
 
-    // 关键修复：记录上一次 (phase, hudVisible, drawer)，严禁在 HUD 已可见期间因 phase 变动重新抢焦！
+    // 关键修复：记录上一次 (phase, hudVisible, drawer)，严禁在 HUD 已可见期间因 phase 变动或原地点击抢焦；
+    // 关闭抽屉回到控制层时精准归还来源按钮焦点。
     var prevPhase by remember { mutableStateOf(PlaybackUiPhase.PREPARING) }
     var prevHudVisible by remember { mutableStateOf(false) }
     var prevDrawer by remember { mutableStateOf(PlayerDrawerKind.NONE) }
 
     LaunchedEffect(state.phase, state.hudVisible, state.drawer) {
-        val target = resolveHudFocusTarget(
+        val directive = resolveHudFocusDirective(
             prevPhase = prevPhase,
             nextPhase = state.phase,
             prevHudVisible = prevHudVisible,
             nextHudVisible = state.hudVisible,
             prevDrawer = prevDrawer,
             nextDrawer = state.drawer,
+            lastDrawerSourceButton = state.lastDrawerSourceButton,
         )
         prevPhase = state.phase
         prevHudVisible = state.hudVisible
         prevDrawer = state.drawer
 
-        if (target != HudFocusTarget.NONE) {
+        if (directive.target != HudFocusTarget.NONE) {
             withFrameNanos { }
             withFrameNanos { }
-            when (target) {
+            when (directive.target) {
                 HudFocusTarget.RETRY_BUTTON -> runCatching { retryBtnFocus.requestFocus() }
                 HudFocusTarget.DRAWER -> runCatching { drawerFirstFocus.requestFocus() }
-                HudFocusTarget.PLAY_BUTTON -> runCatching { playBtnFocus.requestFocus() }
+                HudFocusTarget.CONTROL_BUTTON, HudFocusTarget.PLAY_BUTTON -> {
+                    val targetReq = directive.controlButtonId?.let { buttonRequesters[it] } ?: playBtnFocus
+                    runCatching { targetReq.requestFocus() }.onFailure {
+                        runCatching { playBtnFocus.requestFocus() }
+                    }
+                }
                 HudFocusTarget.NONE -> Unit
             }
         }
@@ -355,7 +366,7 @@ fun PlaybackOverlay(
 
                     PlaybackActionRow(
                         state = state,
-                        playBtnFocus = playBtnFocus,
+                        buttonRequesters = buttonRequesters,
                         seekBarFocus = seekBarFocus,
                         onInteraction = onUserInteraction,
                         onTogglePlayPause = onTogglePlayPause,
@@ -471,6 +482,15 @@ fun PlaybackOverlay(
                 }
             }
         }
+
+        // 底部居中双击返回防误触提示胶囊（干净画面首次按返回键浮现 2 秒）
+        RwFloatingHintPill(
+            visible = state.exitHintVisible && !state.hudVisible && state.phase != PlaybackUiPhase.ERROR,
+            message = state.exitHintMessage,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 36.dp),
+        )
     }
 }
 

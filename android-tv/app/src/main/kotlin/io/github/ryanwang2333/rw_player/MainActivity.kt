@@ -10,52 +10,34 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Surface
-import androidx.tv.material3.Text
-import androidx.tv.material3.darkColorScheme
+import coil.ImageLoader
 import io.github.ryanwang2333.rw_player.audio.AudioBridge
 import io.github.ryanwang2333.rw_player.data.AppSettings
 import io.github.ryanwang2333.rw_player.data.CatalogEpisode
 import io.github.ryanwang2333.rw_player.data.CatalogItem
 import io.github.ryanwang2333.rw_player.data.CatalogRepository
+import io.github.ryanwang2333.rw_player.data.CatalogSeason
 import io.github.ryanwang2333.rw_player.data.CatalogSourceKind
+import io.github.ryanwang2333.rw_player.data.CatalogViewHelpers
 import io.github.ryanwang2333.rw_player.data.MusicTrack
 import io.github.ryanwang2333.rw_player.data.OpenListClient
 import io.github.ryanwang2333.rw_player.data.ProxySessionCoordinator
@@ -66,45 +48,24 @@ import io.github.ryanwang2333.rw_player.external.ExternalPlayerLauncher
 import io.github.ryanwang2333.rw_player.player.AfrController
 import io.github.ryanwang2333.rw_player.player.PlayerActivity
 import io.github.ryanwang2333.rw_player.player.PlayerBridge
-import io.github.ryanwang2333.rw_player.player.SubtitleAssController
 import io.github.ryanwang2333.rw_player.proxy.CoreProxyNative
 import io.github.ryanwang2333.rw_player.ui.components.DoubleBackExitTracker
 import io.github.ryanwang2333.rw_player.ui.components.RwFloatingHintPill
-import io.github.ryanwang2333.rw_player.ui.components.RwTvActionButton
-import io.github.ryanwang2333.rw_player.ui.components.RwTvTextField
-import io.github.ryanwang2333.rw_player.ui.focus.RwTvFocusColumn
-import io.github.ryanwang2333.rw_player.ui.focus.RwTvFocusRow
-import io.github.ryanwang2333.rw_player.ui.focus.RwTvFocusSlot
-import io.github.ryanwang2333.rw_player.ui.focus.RwTvInfoCard
-import io.github.ryanwang2333.rw_player.ui.focus.RwTvRowNav
-import io.github.ryanwang2333.rw_player.ui.focus.TvRowEntryPolicy
-import io.github.ryanwang2333.rw_player.ui.focus.rememberRwTvFocusColumnState
-import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
-import kotlinx.coroutines.Dispatchers
+import io.github.ryanwang2333.rw_player.ui.detail.MediaDetailScreen
+import io.github.ryanwang2333.rw_player.ui.home.HomeMoviesScreen
+import io.github.ryanwang2333.rw_player.ui.image.RwImageLoader
+import io.github.ryanwang2333.rw_player.ui.music.MusicScreen
+import io.github.ryanwang2333.rw_player.ui.navigation.RwTvSidebar
+import io.github.ryanwang2333.rw_player.ui.navigation.TvNavTab
+import io.github.ryanwang2333.rw_player.ui.settings.DiagnosticsScreen
+import io.github.ryanwang2333.rw_player.ui.settings.SettingsScreen
+import io.github.ryanwang2333.rw_player.ui.theme.RwPlayerCinemaTheme
+import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
-
-private val BgCinema = Color(0xFF0B0E14)
-private val CardSurface = Color(0xFF131823)
-private val CardSurfaceFocused = Color(0xFF1E293B)
-private val AccentBlue = Color(0xFF38BDF8)
-private val AccentGreen = Color(0xFF34D399)
-private val AccentAmber = Color(0xFFFBBF24)
-private val AccentRed = Color(0xFFF87171)
-private val TextPrimary = Color(0xFFF1F5F9)
-private val TextSecondary = Color(0xFF94A3B8)
-private val BorderSubtle = Color(0xFF253046)
-
-private enum class Step2Tab(val title: String) {
-    CONNECT("连接与设置"),
-    LIBRARY("真库验播"),
-    DIAGNOSTICS("系统诊断"),
-}
 
 class MainActivity : ComponentActivity() {
     private val notificationPermLauncher = registerForActivityResult(
@@ -115,25 +76,32 @@ class MainActivity : ComponentActivity() {
     private lateinit var openListClient: OpenListClient
     private lateinit var catalogRepository: CatalogRepository
     private lateinit var proxyCoordinator: ProxySessionCoordinator
+    private lateinit var imageLoader: ImageLoader
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AudioBridge.attachContext(this)
         requestNotificationPermissionIfNeeded()
 
-        settingsRepository = SettingsRepository(this)
-        openListClient = OpenListClient()
-        catalogRepository = CatalogRepository(openListClient)
-        proxyCoordinator = ProxySessionCoordinator(openListClient)
-
-        val initialSettings = settingsRepository.load()
         val probeData = runCatching { TvCapabilityProbe.probe(this) }.getOrDefault(emptyMap())
         val memoryTier = (probeData["memoryTier"] as? String)?.lowercase().orEmpty()
             .ifEmpty { "standard" }
 
+        settingsRepository = SettingsRepository(this)
+        openListClient = OpenListClient()
+        catalogRepository = CatalogRepository(openListClient)
+        proxyCoordinator = ProxySessionCoordinator(openListClient)
+        imageLoader = RwImageLoader.getOrCreate(
+            context = this,
+            memoryTier = memoryTier,
+            okHttpClient = openListClient.httpClient,
+        )
+
+        val initialSettings = settingsRepository.load()
+
         setContent {
-            RwPlayerTvTheme {
-                Step2AppShell(
+            RwPlayerCinemaTheme {
+                RwTvAppShell(
                     initialSettings = initialSettings,
                     probeData = probeData,
                     memoryTier = memoryTier,
@@ -141,20 +109,34 @@ class MainActivity : ComponentActivity() {
                     openListClient = openListClient,
                     catalogRepository = catalogRepository,
                     proxyCoordinator = proxyCoordinator,
-                    onLaunchPlayer = { videoUrl, title, mediaPath, subJson, afrMode, hdrMode ->
-                        launchNativePlayer(videoUrl, title, mediaPath, subJson, memoryTier, afrMode, hdrMode)
+                    imageLoader = imageLoader,
+                    onLaunchPlayer = { videoUrl, title, subtitle, mediaPath, subJson, afrMode, hdrMode, playlistJson, playlistIndex ->
+                        // 点播视频时自动暂停后台音乐，避免音画串音
+                        if (AudioBridge.state.value.isPlaying) {
+                            AudioBridge.pause()
+                        }
+                        launchNativePlayer(
+                            videoUrl = videoUrl,
+                            title = title,
+                            subtitle = subtitle,
+                            mediaPath = mediaPath,
+                            externalSubtitlesJson = subJson,
+                            memoryTier = memoryTier,
+                            afrMode = afrMode,
+                            hdrMode = hdrMode,
+                            playlistJson = playlistJson,
+                            playlistIndex = playlistIndex,
+                        )
                     },
-                    onLaunchExternal = { videoUrl, title ->
+                    onLaunchExternal = { videoUrl, title, fileName ->
                         val ok = ExternalPlayerLauncher.launch(
                             activity = this,
                             url = videoUrl,
                             title = title,
-                            fileName = videoUrl.substringAfterLast('/'),
+                            fileName = fileName,
                             startPositionMs = 0L,
                         )
-                        if (!ok) {
-                            PlayerBridge.emitWarning(videoUrl, "未找到可用的外部视频播放器")
-                        }
+                        ok
                     },
                     onExitApp = { finish() },
                 )
@@ -196,16 +178,20 @@ class MainActivity : ComponentActivity() {
     private fun launchNativePlayer(
         videoUrl: String,
         title: String,
+        subtitle: String,
         mediaPath: String,
         externalSubtitlesJson: String,
         memoryTier: String,
         afrMode: String,
         hdrMode: String,
+        playlistJson: String,
+        playlistIndex: Int,
     ) {
         val cleanUrl = videoUrl.trim()
         val intent = Intent(this, PlayerActivity::class.java).apply {
             putExtra(PlayerActivity.EXTRA_URL, cleanUrl)
             putExtra(PlayerActivity.EXTRA_TITLE, title.ifBlank { "RwPlayer TV" })
+            if (subtitle.isNotBlank()) putExtra(PlayerActivity.EXTRA_SUBTITLE, subtitle)
             putExtra(PlayerActivity.EXTRA_MEDIA_PATH, mediaPath.ifBlank { cleanUrl })
             putExtra(PlayerActivity.EXTRA_MEMORY_TIER, memoryTier)
             putExtra(PlayerActivity.EXTRA_HDR_MODE, hdrMode.ifBlank { "auto" })
@@ -213,6 +199,10 @@ class MainActivity : ComponentActivity() {
             putExtra(PlayerActivity.EXTRA_START_POSITION_MS, 0L)
             if (externalSubtitlesJson.isNotBlank()) {
                 putExtra(PlayerActivity.EXTRA_EXTERNAL_SUBTITLES_JSON, externalSubtitlesJson)
+            }
+            if (playlistJson.isNotBlank()) {
+                putExtra(PlayerActivity.EXTRA_PLAYLIST_JSON, playlistJson)
+                putExtra(PlayerActivity.EXTRA_PLAYLIST_INDEX, playlistIndex)
             }
         }
         runCatching { startActivity(intent) }.onFailure { err ->
@@ -225,25 +215,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun RwPlayerTvTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = AccentBlue,
-            onPrimary = Color(0xFF04111D),
-            background = BgCinema,
-            surface = CardSurface,
-            onBackground = TextPrimary,
-            onSurface = TextPrimary,
-            error = AccentRed,
-        ),
-        content = content,
-    )
-}
-
-@Composable
-private fun Step2AppShell(
+private fun RwTvAppShell(
     initialSettings: AppSettings,
     probeData: Map<String, Any>,
     memoryTier: String,
@@ -251,8 +224,19 @@ private fun Step2AppShell(
     openListClient: OpenListClient,
     catalogRepository: CatalogRepository,
     proxyCoordinator: ProxySessionCoordinator,
-    onLaunchPlayer: (url: String, title: String, mediaPath: String, subJson: String, afrMode: String, hdrMode: String) -> Unit,
-    onLaunchExternal: (url: String, title: String) -> Unit,
+    imageLoader: ImageLoader,
+    onLaunchPlayer: (
+        url: String,
+        title: String,
+        subtitle: String,
+        mediaPath: String,
+        subJson: String,
+        afrMode: String,
+        hdrMode: String,
+        playlistJson: String,
+        playlistIndex: Int,
+    ) -> Unit,
+    onLaunchExternal: (url: String, title: String, fileName: String) -> Boolean,
     onExitApp: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -260,17 +244,22 @@ private fun Step2AppShell(
     val audioState by AudioBridge.state.collectAsState()
     val playerState by PlayerBridge.state.collectAsState()
 
-    var currentTab by remember { mutableStateOf(Step2Tab.CONNECT) }
+    var currentTab by remember {
+        mutableStateOf(if (initialSettings.isConfigured) TvNavTab.MOVIES else TvNavTab.SETTINGS)
+    }
     var savedSettings by remember { mutableStateOf(initialSettings) }
     var catalog by remember { mutableStateOf(RwCatalog()) }
-    var catalogSourceKind by remember { mutableStateOf(CatalogSourceKind.NONE) }
     var musicTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
-    var selectedSeries by remember { mutableStateOf<CatalogItem?>(null) }
-    var connectStatusMsg by remember { mutableStateOf("尚未连接 OpenList") }
+    var activeMusicIndex by remember { mutableIntStateOf(-1) }
+    var detailItem by remember { mutableStateOf<CatalogItem?>(null) }
+    var lastPosterKey by remember { mutableStateOf<String?>(null) }
+
+    var connectStatusMsg by remember { mutableStateOf("尚未连接服务器") }
     var connectStatusOk by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var contentFocusSignal by remember { mutableIntStateOf(0) }
 
-    // 底部浮动提示胶囊（双击退出 & 操作反馈）
+    val sidebarRequesters = remember { TvNavTab.entries.associateWith { FocusRequester() } }
     val exitTracker = remember { DoubleBackExitTracker(windowMs = 2_000L) }
     var hintMessage by remember { mutableStateOf("") }
     var showHint by remember { mutableStateOf(false) }
@@ -286,29 +275,15 @@ private fun Step2AppShell(
         }
     }
 
-    // 分级返回：输入弹窗自带独立 dismissOnBackPress -> 剧集子页 -> 非首页切回首页 -> 首页双击退出
-    BackHandler(enabled = true) {
-        when {
-            currentTab == Step2Tab.LIBRARY && selectedSeries != null -> {
-                selectedSeries = null
-            }
-            currentTab != Step2Tab.CONNECT -> {
-                currentTab = Step2Tab.CONNECT
-            }
-            else -> when (exitTracker.onBackPressed(SystemClock.elapsedRealtime())) {
-                DoubleBackExitTracker.Result.SHOW_PROMPT -> {
-                    displayHint("再按一次返回键退出 RwPlayer", exitTracker.windowMs)
-                }
-                DoubleBackExitTracker.Result.EXIT -> {
-                    hideHintJob?.cancel()
-                    showHint = false
-                    onExitApp()
-                }
-            }
-        }
+    fun focusSidebarCurrent() {
+        runCatching { sidebarRequesters[currentTab]?.requestFocus() }
     }
 
-    suspend fun performConnectAndSync(candidate: AppSettings) {
+    fun focusCurrentContent() {
+        contentFocusSignal++
+    }
+
+    suspend fun performConnectAndSync(candidate: AppSettings, switchHomeOnSuccess: Boolean = false) {
         busy = true
         try {
             val normalized = candidate.normalized()
@@ -327,7 +302,7 @@ private fun Step2AppShell(
 
             val saved = settingsRepository.save(active).getOrElse { err ->
                 connectStatusOk = false
-                connectStatusMsg = "加密保存配置失败：${err.message.orEmpty()}"
+                connectStatusMsg = "保存配置失败：${err.message.orEmpty()}"
                 return
             }
             savedSettings = saved
@@ -336,18 +311,17 @@ private fun Step2AppShell(
             val proxyRes = proxyCoordinator.ensureStarted(memoryTier)
             if (!proxyRes.ok) {
                 connectStatusOk = false
-                val msg = "OpenList 登录成功，但 Rust 代理启动失败：${proxyRes.error ?: "未知错误"}"
+                val msg = "代理启动失败：${proxyRes.error ?: "未知错误"}"
                 connectStatusMsg = msg
                 PlayerBridge.emitError("core-proxy", "PROXY_START_FAILED", msg)
                 return
             }
 
-            connectStatusMsg = "正在同步 rw_catalog.json 与音乐目录..."
+            connectStatusMsg = "正在同步片库与音乐目录..."
             val syncRes = catalogRepository.syncCatalog(saved)
             syncRes.refreshedToken?.takeIf { it.isNotBlank() }?.let { tok ->
                 savedSettings = settingsRepository.save(savedSettings.copy(token = tok)).getOrDefault(savedSettings)
             }
-            catalogSourceKind = syncRes.sourceKind
             if (syncRes.ok) {
                 catalog = syncRes.catalog
             }
@@ -363,14 +337,16 @@ private fun Step2AppShell(
             val catSummary = when {
                 syncRes.ok && syncRes.catalog.items.isNotEmpty() ->
                     "片库 ${syncRes.catalog.items.size} 部（${catalogKindLabel(syncRes.sourceKind)}）"
-                syncRes.silentNotFound -> "未部署 rw_catalog.json（可直接使用音乐或直链测试）"
-                else -> "索引提示：${syncRes.errorMessage.orEmpty()}"
+                syncRes.silentNotFound -> "未检测到 rw_catalog.json"
+                else -> syncRes.errorMessage.orEmpty()
             }
-            val musicSummary = musicRes.getOrNull()?.first?.let { "音乐 ${it.size} 首" }
-                ?: "音乐目录读取失败"
+            val musicSummary = musicRes.getOrNull()?.first?.let { "音乐 ${it.size} 首" } ?: "音乐读取失败"
             connectStatusOk = true
-            connectStatusMsg = "已连接 · 代理 127.0.0.1:${proxyRes.port} · $catSummary · $musicSummary"
-            PlayerBridge.emitWarning("openlist", connectStatusMsg)
+            connectStatusMsg = "已连接 · 127.0.0.1:${proxyRes.port} · $catSummary · $musicSummary"
+            if (switchHomeOnSuccess && syncRes.ok && syncRes.catalog.items.isNotEmpty()) {
+                currentTab = TvNavTab.MOVIES
+                focusCurrentContent()
+            }
         } catch (t: Throwable) {
             val detail = OpenListClient.formatFriendlyError(t)
             connectStatusOk = false
@@ -381,172 +357,364 @@ private fun Step2AppShell(
         }
     }
 
-    // 首次进入且已配置时静默同步片库与代理状态
+    fun playVideoFile(
+        title: String,
+        subtitle: String,
+        filePath: String,
+        sizeBytes: Long,
+        playlistJson: String = "",
+        playlistIndex: Int = 0,
+    ) {
+        scope.launch {
+            busy = true
+            try {
+                val streamRes = proxyCoordinator.registerStreamUrl(
+                    memoryTier = memoryTier,
+                    settings = savedSettings,
+                    filePath = filePath,
+                    knownSize = sizeBytes,
+                )
+                val streamUrl = streamRes.getOrElse { err ->
+                    val msg = "代理注册失败：${err.message.orEmpty()}"
+                    PlayerBridge.emitError(filePath, "PROXY_REGISTER_FAILED", msg)
+                    displayHint(msg, 3_000L)
+                    return@launch
+                }
+                val subJson = proxyCoordinator.resolveMatchingSubtitlesJson(
+                    memoryTier = memoryTier,
+                    settings = savedSettings,
+                    videoFilePath = filePath,
+                )
+                onLaunchPlayer(
+                    streamUrl,
+                    title,
+                    subtitle,
+                    filePath,
+                    subJson,
+                    savedSettings.afrMode,
+                    savedSettings.hdrMode,
+                    playlistJson,
+                    playlistIndex,
+                )
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun openExternalForItem(item: CatalogItem, season: CatalogSeason?, ep: CatalogEpisode?) {
+        val targetPath = ep?.filePath ?: item.filePath.orEmpty()
+        val targetSize = ep?.sizeBytes ?: item.sizeBytes
+        val targetTitle = if (ep != null) "${item.title} ${ep.displayName}" else item.title
+        if (targetPath.isBlank()) {
+            displayHint("未找到可播文件路径")
+            return
+        }
+        scope.launch {
+            busy = true
+            try {
+                val streamUrl = proxyCoordinator.registerStreamUrl(
+                    memoryTier = memoryTier,
+                    settings = savedSettings,
+                    filePath = targetPath,
+                    knownSize = targetSize,
+                ).getOrElse { err ->
+                    displayHint("外部播放代理注册失败：${err.message.orEmpty()}", 3_000L)
+                    return@launch
+                }
+                val ok = onLaunchExternal(streamUrl, targetTitle, targetPath.substringAfterLast('/'))
+                if (!ok) {
+                    displayHint("未检测到外部播放器，可安装 VLC / Nova / MX / JustPlayer / Kodi", 3_200L)
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun playMusicAt(index: Int) {
+        if (index !in musicTracks.indices) return
+        val track = musicTracks[index]
+        scope.launch {
+            busy = true
+            try {
+                val streamUrl = proxyCoordinator.registerStreamUrl(
+                    memoryTier = memoryTier,
+                    settings = savedSettings,
+                    filePath = track.filePath,
+                    fileName = track.fileName,
+                    knownSize = track.sizeBytes,
+                ).getOrElse { err ->
+                    displayHint("音频代理失败：${err.message.orEmpty()}", 3_000L)
+                    return@launch
+                }
+                activeMusicIndex = index
+                AudioBridge.playSingle(streamUrl, track.title)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    // 启动时已配置则自动静默拉起 Rust core-proxy 与片库/音乐目录，直达「影视」首页
     LaunchedEffect(Unit) {
         if (initialSettings.isConfigured) {
-            performConnectAndSync(initialSettings)
+            performConnectAndSync(initialSettings, switchHomeOnSuccess = false)
+        }
+    }
+
+    // 全局返回键闭环：
+    // 1. 详情页 -> 退回「影视」首页并精准恢复原海报焦点
+    // 2. 其他一级页 -> 回到「影视」首页
+    // 3. 「影视」首页 -> 2 秒双击返回提示胶囊退出应用
+    BackHandler(enabled = true) {
+        when {
+            detailItem != null -> {
+                detailItem = null
+                focusCurrentContent()
+            }
+            currentTab != TvNavTab.MOVIES -> {
+                currentTab = TvNavTab.MOVIES
+                focusCurrentContent()
+            }
+            else -> when (exitTracker.onBackPressed(SystemClock.elapsedRealtime())) {
+                DoubleBackExitTracker.Result.SHOW_PROMPT -> {
+                    displayHint("再按一次返回键退出 RwPlayer", exitTracker.windowMs)
+                }
+                DoubleBackExitTracker.Result.EXIT -> {
+                    hideHintJob?.cancel()
+                    showHint = false
+                    onExitApp()
+                }
+            }
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BgCinema),
+            .background(RwTvColors.Background),
     ) {
-        when (currentTab) {
-            Step2Tab.CONNECT -> ConnectSettingsTab(
-                currentTab = currentTab,
-                onSelectTab = {
-                    selectedSeries = null
-                    currentTab = it
-                },
-                savedSettings = savedSettings,
-                catalogItemCount = catalog.items.size,
-                proxyRunning = proxyState.running,
-                proxyPort = proxyState.port,
-                statusMessage = connectStatusMsg,
-                statusOk = connectStatusOk,
-                busy = busy,
-                onSaveOnly = { draft ->
-                    if (!AppSettings.isValidServerUrl(draft.baseUrl)) {
-                        connectStatusOk = false
-                        connectStatusMsg = "请输入完整的服务器地址"
-                        return@ConnectSettingsTab
-                    }
-                    settingsRepository.save(draft).onSuccess {
-                        savedSettings = it
-                        connectStatusOk = true
-                        connectStatusMsg = "配置已加密保存（未发起联网校验）"
-                        displayHint("配置已加密保存")
-                    }.onFailure { err ->
-                        connectStatusOk = false
-                        connectStatusMsg = "保存失败：${err.message.orEmpty()}"
-                    }
-                },
-                onSaveAndTest = { draft ->
-                    scope.launch { performConnectAndSync(draft) }
-                },
-                onClearSettings = {
-                    settingsRepository.clear()
-                    savedSettings = AppSettings()
-                    catalog = RwCatalog()
-                    musicTracks = emptyList()
-                    selectedSeries = null
-                    connectStatusOk = null
-                    connectStatusMsg = "已清空本地加密配置"
-                    displayHint("已清空本地配置")
-                },
-                onShowHint = { displayHint(it) },
-            )
-
-            Step2Tab.LIBRARY -> LibraryVerifyTab(
-                currentTab = currentTab,
-                onSelectTab = {
-                    selectedSeries = null
-                    currentTab = it
-                },
-                settings = savedSettings,
+        if (detailItem != null) {
+            // 全屏二级详情页（无侧边栏、无虚拟返回按钮）
+            val activeDetail = detailItem!!
+            MediaDetailScreen(
+                item = activeDetail,
                 catalog = catalog,
-                musicTracks = musicTracks,
-                selectedSeries = selectedSeries,
-                audioState = audioState,
-                busy = busy,
-                onSelectSeries = { selectedSeries = it },
-                onRefreshLibrary = {
-                    scope.launch { performConnectAndSync(savedSettings) }
+                imageLoader = imageLoader,
+                authToken = savedSettings.catalogToken.ifBlank { savedSettings.token }.ifBlank { null },
+                onPlayMovie = { movie ->
+                    val path = movie.filePath ?: return@MediaDetailScreen
+                    playVideoFile(movie.title, "", path, movie.sizeBytes)
                 },
-                onPlayVideo = { title, filePath, sizeBytes ->
-                    scope.launch {
-                        busy = true
-                        try {
-                            val streamRes = proxyCoordinator.registerStreamUrl(
-                                memoryTier = memoryTier,
-                                settings = savedSettings,
-                                filePath = filePath,
-                                knownSize = sizeBytes,
+                onPlayEpisode = { show, season, ep ->
+                    val pl = CatalogViewHelpers.buildEpisodePlaylist(show, season, ep)
+                    val plJson = JSONArray().apply {
+                        pl.slots.forEach { slot ->
+                            put(
+                                JSONObject().apply {
+                                    put("title", slot.title)
+                                    put("subtitle", slot.subtitle)
+                                    put("filePath", slot.filePath)
+                                    put("sizeBytes", slot.sizeBytes)
+                                },
                             )
-                            val streamUrl = streamRes.getOrElse { err ->
-                                val msg = "代理注册失败：${err.message.orEmpty()}"
-                                PlayerBridge.emitError(filePath, "PROXY_REGISTER_FAILED", msg)
-                                displayHint(msg, 3_000L)
-                                return@launch
-                            }
-                            val subJson = proxyCoordinator.resolveMatchingSubtitlesJson(
-                                memoryTier = memoryTier,
-                                settings = savedSettings,
-                                videoFilePath = filePath,
-                            )
-                            onLaunchPlayer(
-                                streamUrl,
-                                title,
-                                filePath,
-                                subJson,
-                                savedSettings.afrMode,
-                                savedSettings.hdrMode,
-                            )
-                        } finally {
-                            busy = false
                         }
-                    }
+                    }.toString()
+                    val currentSlot = pl.current ?: return@MediaDetailScreen
+                    playVideoFile(
+                        title = currentSlot.title,
+                        subtitle = currentSlot.subtitle,
+                        filePath = currentSlot.filePath,
+                        sizeBytes = currentSlot.sizeBytes,
+                        playlistJson = plJson,
+                        playlistIndex = pl.startIndex,
+                    )
                 },
-                onPlayMusic = { track ->
-                    scope.launch {
-                        busy = true
-                        try {
-                            val streamRes = proxyCoordinator.registerStreamUrl(
-                                memoryTier = memoryTier,
-                                settings = savedSettings,
-                                filePath = track.filePath,
-                                fileName = track.fileName,
-                                knownSize = track.sizeBytes,
-                            )
-                            val streamUrl = streamRes.getOrElse { err ->
-                                val msg = "音频代理注册失败：${err.message.orEmpty()}"
-                                PlayerBridge.emitError(track.filePath, "AUDIO_PROXY_FAILED", msg)
-                                displayHint(msg, 3_000L)
-                                return@launch
-                            }
-                            AudioBridge.playSingle(streamUrl, track.title)
-                            displayHint("正在播放：${track.title}")
-                        } finally {
-                            busy = false
-                        }
-                    }
+                onOpenExternal = { show, season, ep ->
+                    openExternalForItem(show, season, ep)
                 },
-                onToggleAudio = { AudioBridge.togglePlayPause() },
-                onStopAudio = { AudioBridge.stop() },
             )
+        } else {
+            Row(modifier = Modifier.fillMaxSize()) {
+                RwTvSidebar(
+                    currentTab = currentTab,
+                    tabFocusRequesters = sidebarRequesters,
+                    onSelectTab = { tab ->
+                        currentTab = tab
+                        focusCurrentContent()
+                    },
+                    onExitRight = { focusCurrentContent() },
+                )
 
-            Step2Tab.DIAGNOSTICS -> DiagnosticsTab(
-                currentTab = currentTab,
-                onSelectTab = {
-                    selectedSeries = null
-                    currentTab = it
-                },
-                probeData = probeData,
-                memoryTier = memoryTier,
-                proxyState = proxyState,
-                audioState = audioState,
-                playerState = playerState,
-                afrMode = savedSettings.afrMode,
-                hdrMode = savedSettings.hdrMode,
-                onLaunchPlayer = { url, subUrl ->
-                    val subJson = if (subUrl.isNotBlank()) {
-                        JSONArray().put(
-                            JSONObject().apply {
-                                put("url", subUrl.trim())
-                                put("mimeType", CatalogRepository.subtitleMimeType(subUrl))
-                                put("language", "zh")
-                                put("label", "外挂测试字幕")
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    when (currentTab) {
+                        TvNavTab.MOVIES -> HomeMoviesScreen(
+                            catalog = catalog,
+                            imageLoader = imageLoader,
+                            authToken = savedSettings.catalogToken.ifBlank { savedSettings.token }.ifBlank { null },
+                            isSyncing = busy,
+                            restorePosterKey = lastPosterKey,
+                            focusSignal = contentFocusSignal,
+                            onExitLeft = { focusSidebarCurrent() },
+                            onQuickPlay = { item ->
+                                if (item.isMovie && !item.filePath.isNullOrBlank()) {
+                                    playVideoFile(item.title, "", item.filePath, item.sizeBytes)
+                                } else {
+                                    val pl = CatalogViewHelpers.buildEpisodePlaylist(item)
+                                    val slot = pl.current
+                                    if (slot != null) {
+                                        val plJson = JSONArray().apply {
+                                            pl.slots.forEach { s ->
+                                                put(
+                                                    JSONObject().apply {
+                                                        put("title", s.title)
+                                                        put("subtitle", s.subtitle)
+                                                        put("filePath", s.filePath)
+                                                        put("sizeBytes", s.sizeBytes)
+                                                    },
+                                                )
+                                            }
+                                        }.toString()
+                                        playVideoFile(
+                                            title = slot.title,
+                                            subtitle = slot.subtitle,
+                                            filePath = slot.filePath,
+                                            sizeBytes = slot.sizeBytes,
+                                            playlistJson = plJson,
+                                            playlistIndex = pl.startIndex,
+                                        )
+                                    } else {
+                                        detailItem = item
+                                    }
+                                }
                             },
-                        ).toString()
-                    } else {
-                        ""
+                            onOpenDetail = { item, posterKey ->
+                                if (posterKey.isNotBlank()) lastPosterKey = posterKey
+                                detailItem = item
+                            },
+                            onGoSettings = {
+                                currentTab = TvNavTab.SETTINGS
+                                focusCurrentContent()
+                            },
+                            onRefresh = {
+                                scope.launch { performConnectAndSync(savedSettings) }
+                            },
+                        )
+
+                        TvNavTab.MUSIC -> MusicScreen(
+                            musicRootPath = savedSettings.musicRootPath,
+                            tracks = musicTracks,
+                            audioState = audioState,
+                            currentTrackIndex = activeMusicIndex,
+                            busy = busy,
+                            focusSignal = contentFocusSignal,
+                            onExitLeft = { focusSidebarCurrent() },
+                            onPlayTrackAt = { idx -> playMusicAt(idx) },
+                            onTogglePlayPause = { AudioBridge.togglePlayPause() },
+                            onPrevTrack = {
+                                if (musicTracks.isNotEmpty()) {
+                                    val next = if (activeMusicIndex > 0) activeMusicIndex - 1 else musicTracks.lastIndex
+                                    playMusicAt(next)
+                                }
+                            },
+                            onNextTrack = {
+                                if (musicTracks.isNotEmpty()) {
+                                    val next = if (activeMusicIndex in 0 until musicTracks.lastIndex) activeMusicIndex + 1 else 0
+                                    playMusicAt(next)
+                                }
+                            },
+                            onStop = { AudioBridge.stop() },
+                            onRefresh = {
+                                scope.launch { performConnectAndSync(savedSettings) }
+                            },
+                        )
+
+                        TvNavTab.SETTINGS -> SettingsScreen(
+                            savedSettings = savedSettings,
+                            catalogItemCount = catalog.items.size,
+                            proxyRunning = proxyState.running,
+                            proxyPort = proxyState.port,
+                            statusMessage = connectStatusMsg,
+                            statusOk = connectStatusOk,
+                            busy = busy,
+                            focusSignal = contentFocusSignal,
+                            onExitLeft = { focusSidebarCurrent() },
+                            onSaveOnly = { draft ->
+                                if (!AppSettings.isValidServerUrl(draft.baseUrl)) {
+                                    connectStatusOk = false
+                                    connectStatusMsg = "请输入完整的服务器地址"
+                                    return@SettingsScreen
+                                }
+                                settingsRepository.save(draft).onSuccess {
+                                    savedSettings = it
+                                    connectStatusOk = true
+                                    connectStatusMsg = "配置已加密保存"
+                                    displayHint("配置已保存")
+                                }.onFailure { err ->
+                                    connectStatusOk = false
+                                    connectStatusMsg = "保存失败：${err.message.orEmpty()}"
+                                }
+                            },
+                            onSaveAndTest = { draft ->
+                                scope.launch { performConnectAndSync(draft, switchHomeOnSuccess = true) }
+                            },
+                            onClearSettings = {
+                                settingsRepository.clear()
+                                savedSettings = AppSettings()
+                                catalog = RwCatalog()
+                                musicTracks = emptyList()
+                                activeMusicIndex = -1
+                                detailItem = null
+                                connectStatusOk = null
+                                connectStatusMsg = "已清空本地配置"
+                                displayHint("已清空配置")
+                            },
+                        )
+
+                        TvNavTab.DIAGNOSTICS -> DiagnosticsScreen(
+                            probeData = probeData,
+                            memoryTier = memoryTier,
+                            proxyState = proxyState,
+                            audioState = audioState,
+                            playerState = playerState,
+                            focusSignal = contentFocusSignal,
+                            onExitLeft = { focusSidebarCurrent() },
+                            onLaunchDirectPlayer = { url, subUrl ->
+                                val subJson = if (subUrl.isNotBlank()) {
+                                    JSONArray().put(
+                                        JSONObject().apply {
+                                            put("url", subUrl.trim())
+                                            put("mimeType", CatalogRepository.subtitleMimeType(subUrl))
+                                            put("language", "zh")
+                                            put("label", "外挂字幕")
+                                        },
+                                    ).toString()
+                                } else {
+                                    ""
+                                }
+                                onLaunchPlayer(
+                                    url,
+                                    "直链诊断",
+                                    "",
+                                    url,
+                                    subJson,
+                                    savedSettings.afrMode,
+                                    savedSettings.hdrMode,
+                                    "",
+                                    0,
+                                )
+                            },
+                            onLaunchExternal = { url ->
+                                val ok = onLaunchExternal(url, "RwPlayer 诊断", url.substringAfterLast('/'))
+                                if (!ok) {
+                                    displayHint("未检测到外部播放器，可安装 VLC / Nova / MX / JustPlayer / Kodi", 3_200L)
+                                }
+                            },
+                        )
                     }
-                    onLaunchPlayer(url, "直链诊断验证", url, subJson, savedSettings.afrMode, savedSettings.hdrMode)
-                },
-                onLaunchExternal = { url -> onLaunchExternal(url, "RwPlayer 诊断测试") },
-            )
+                }
+            }
         }
 
         RwFloatingHintPill(
@@ -559,882 +727,9 @@ private fun Step2AppShell(
     }
 }
 
-@Composable
-private fun TopTabHeader(
-    rowNav: RwTvRowNav,
-    currentTab: Step2Tab,
-    badgeText: String,
-    badgeColor: Color,
-    onSelectTab: (Step2Tab) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            Text(
-                text = "RwPlayer TV",
-                color = TextPrimary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            RwTvFocusRow(
-                rowNav = rowNav,
-                modifier = Modifier.width(420.dp),
-                policy = TvRowEntryPolicy.FirstItem,
-                horizontalSpacing = 8.dp,
-            ) { firstReq ->
-                val tabs = Step2Tab.entries
-                tabs.forEachIndexed { idx, tab ->
-                    RwTvActionButton(
-                        label = tab.title,
-                        accent = AccentBlue,
-                        selected = tab == currentTab,
-                        modifier = Modifier
-                            .let { m -> if (idx == 0) m.focusRequester(firstReq) else m }
-                            .rwHorizontalBoundary(
-                                isFirst = idx == 0,
-                                isLast = idx == tabs.lastIndex,
-                            ),
-                        onClick = { onSelectTab(tab) },
-                    )
-                }
-            }
-        }
-        Text(
-            text = badgeText,
-            color = badgeColor,
-            fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace,
-        )
-    }
-}
-
-@Composable
-private fun ConnectSettingsTab(
-    currentTab: Step2Tab,
-    onSelectTab: (Step2Tab) -> Unit,
-    savedSettings: AppSettings,
-    catalogItemCount: Int,
-    proxyRunning: Boolean,
-    proxyPort: Int,
-    statusMessage: String,
-    statusOk: Boolean?,
-    busy: Boolean,
-    onSaveOnly: (AppSettings) -> Unit,
-    onSaveAndTest: (AppSettings) -> Unit,
-    onClearSettings: () -> Unit,
-    onShowHint: (String) -> Unit,
-) {
-    var baseUrl by remember(savedSettings.baseUrl) {
-        mutableStateOf(AppSettings.initialServerUrlInput(savedSettings.baseUrl))
-    }
-    var username by remember(savedSettings.username) { mutableStateOf(savedSettings.username) }
-    var password by remember(savedSettings.password) { mutableStateOf(savedSettings.password) }
-    var catalogUrl by remember(savedSettings.catalogUrl) { mutableStateOf(savedSettings.catalogUrl) }
-    var musicRoot by remember(savedSettings.musicRootPath) { mutableStateOf(savedSettings.musicRootPath) }
-    var rootPath by remember(savedSettings.rootPath) { mutableStateOf(savedSettings.rootPath) }
-    var mode by remember(savedSettings.mode) { mutableStateOf(savedSettings.mode) }
-    var afrMode by remember(savedSettings.afrMode) { mutableStateOf(savedSettings.afrMode) }
-    var hdrMode by remember(savedSettings.hdrMode) { mutableStateOf(savedSettings.hdrMode) }
-
-    fun buildDraft(): AppSettings = savedSettings.copy(
-        baseUrl = baseUrl,
-        username = username,
-        password = password,
-        catalogUrl = catalogUrl,
-        musicRootPath = musicRoot,
-        rootPath = rootPath,
-        mode = mode,
-        afrMode = afrMode,
-        hdrMode = hdrMode,
-    )
-
-    val colState = rememberRwTvFocusColumnState(
-        "tabs",
-        "status",
-        "base_url",
-        "username",
-        "password",
-        "catalog_url",
-        "music_root",
-        "root_path",
-        "prefs",
-        "actions",
-        "result",
-    )
-
-    // 首屏默认聚焦「保存并测试连接」主按钮（绝不默认落入输入框）
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        withFrameNanos { }
-        colState.requestRow("actions")
-    }
-
-    val badgeText = when {
-        statusOk == true && catalogItemCount > 0 -> "已连接 · 片库 $catalogItemCount 部"
-        proxyRunning -> "代理就绪 :$proxyPort"
-        else -> "未连接"
-    }
-    val badgeColor = if (statusOk == true) AccentGreen else TextSecondary
-
-    RwTvFocusColumn(
-        state = colState,
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 36.dp, vertical = 22.dp),
-        verticalSpacing = 12.dp,
-    ) { state ->
-        RwTvFocusSlot(state, "tabs") { nav ->
-            TopTabHeader(nav, currentTab, badgeText, badgeColor, onSelectTab)
-        }
-
-        RwTvFocusSlot(state, "status") { nav ->
-            RwTvInfoCard(
-                title = "连接状态",
-                rowNav = nav,
-                borderColor = when (statusOk) {
-                    true -> AccentGreen.copy(alpha = 0.6f)
-                    false -> AccentRed.copy(alpha = 0.6f)
-                    null -> BorderSubtle
-                },
-            ) {
-                Text(
-                    text = statusMessage,
-                    color = when (statusOk) {
-                        true -> AccentGreen
-                        false -> AccentRed
-                        null -> TextSecondary
-                    },
-                    fontSize = 13.sp,
-                )
-            }
-        }
-
-        RwTvFocusSlot(state, "base_url") {
-            RwTvTextField(
-                label = "服务器地址",
-                value = baseUrl,
-                onValueChange = { baseUrl = it },
-            )
-        }
-
-        RwTvFocusSlot(state, "username") {
-            RwTvTextField(
-                label = "用户名",
-                value = username,
-                onValueChange = { username = it },
-            )
-        }
-
-        RwTvFocusSlot(state, "password") {
-            RwTvTextField(
-                label = "密码",
-                value = password,
-                isPassword = true,
-                onValueChange = { password = it },
-            )
-        }
-
-        RwTvFocusSlot(state, "catalog_url") {
-            RwTvTextField(
-                label = "片库索引地址",
-                value = catalogUrl,
-                onValueChange = { catalogUrl = it },
-            )
-        }
-
-        RwTvFocusSlot(state, "music_root") {
-            RwTvTextField(
-                label = "音乐目录",
-                value = musicRoot,
-                onValueChange = { musicRoot = it },
-            )
-        }
-
-        RwTvFocusSlot(state, "root_path") {
-            RwTvTextField(
-                label = "影视目录",
-                value = rootPath,
-                onValueChange = { rootPath = it },
-            )
-        }
-
-        RwTvFocusSlot(state, "prefs") { nav ->
-            RwTvFocusRow(
-                rowNav = nav,
-                policy = TvRowEntryPolicy.FirstItem,
-                horizontalSpacing = 10.dp,
-            ) { firstReq ->
-                RwTvActionButton(
-                    label = "AFR: $afrMode",
-                    accent = AccentBlue,
-                    modifier = Modifier
-                        .focusRequester(firstReq)
-                        .rwHorizontalBoundary(isFirst = true, isLast = false),
-                    onClick = {
-                        afrMode = when (afrMode) {
-                            AfrController.MODE_SEAMLESS -> AfrController.MODE_FORCE
-                            AfrController.MODE_FORCE -> AfrController.MODE_OFF
-                            else -> AfrController.MODE_SEAMLESS
-                        }
-                    },
-                )
-                RwTvActionButton(
-                    label = "HDR: $hdrMode",
-                    accent = AccentBlue,
-                    onClick = {
-                        hdrMode = if (hdrMode == "auto") "hdr10_only" else "auto"
-                    },
-                )
-                RwTvActionButton(
-                    label = "协议: ${if (mode == AppSettings.MODE_WEBDAV) "WebDAV" else "OpenList API"}",
-                    accent = TextSecondary,
-                    modifier = Modifier.rwHorizontalBoundary(isFirst = false, isLast = true),
-                    onClick = {
-                        mode = if (mode == AppSettings.MODE_WEBDAV) {
-                            AppSettings.MODE_OPENLIST_API
-                        } else {
-                            AppSettings.MODE_WEBDAV
-                        }
-                    },
-                )
-            }
-        }
-
-        RwTvFocusSlot(state, "actions") { nav ->
-            RwTvFocusRow(
-                rowNav = nav,
-                policy = TvRowEntryPolicy.FirstItem,
-                horizontalSpacing = 10.dp,
-            ) { firstReq ->
-                RwTvActionButton(
-                    label = if (busy) "正在连接..." else "保存并测试连接",
-                    accent = AccentGreen,
-                    enabled = !busy,
-                    modifier = Modifier
-                        .focusRequester(firstReq)
-                        .rwHorizontalBoundary(isFirst = true, isLast = false),
-                    onClick = { onSaveAndTest(buildDraft()) },
-                )
-                RwTvActionButton(
-                    label = "仅保存设置",
-                    accent = AccentBlue,
-                    enabled = !busy,
-                    onClick = { onSaveOnly(buildDraft()) },
-                )
-                RwTvActionButton(
-                    label = "局域网扫码导入",
-                    accent = TextSecondary,
-                    onClick = { onShowHint("扫码导入将在 Step 3 作为可选辅助入口接入") },
-                )
-                RwTvActionButton(
-                    label = "清空配置",
-                    accent = AccentRed,
-                    enabled = !busy,
-                    modifier = Modifier.rwHorizontalBoundary(isFirst = false, isLast = true),
-                    onClick = onClearSettings,
-                )
-            }
-        }
-
-        RwTvFocusSlot(state, "result") { nav ->
-            RwTvInfoCard(
-                title = "协议与代理状态",
-                rowNav = nav,
-            ) {
-                Text(
-                    text = "Rust core-proxy: ${if (proxyRunning) "运行中 127.0.0.1:$proxyPort" else "未启动"} | " +
-                        "片库条数: $catalogItemCount | 音乐根目录: ${musicRoot.ifBlank { "/音乐" }}",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun LibraryVerifyTab(
-    currentTab: Step2Tab,
-    onSelectTab: (Step2Tab) -> Unit,
-    settings: AppSettings,
-    catalog: RwCatalog,
-    musicTracks: List<MusicTrack>,
-    selectedSeries: CatalogItem?,
-    audioState: AudioBridge.AudioStateSnapshot,
-    busy: Boolean,
-    onSelectSeries: (CatalogItem?) -> Unit,
-    onRefreshLibrary: () -> Unit,
-    onPlayVideo: (title: String, filePath: String, sizeBytes: Long) -> Unit,
-    onPlayMusic: (MusicTrack) -> Unit,
-    onToggleAudio: () -> Unit,
-    onStopAudio: () -> Unit,
-) {
-    val videoItems = catalog.items
-    val episodeRows = selectedSeries?.seasons?.flatMap { season ->
-        season.episodes.map { ep -> season.displayName to ep }
-    }.orEmpty()
-
-    val rowIds = buildList {
-        add("tabs")
-        add("toolbar")
-        if (selectedSeries != null) {
-            add("series_info")
-            episodeRows.indices.forEach { add("ep_$it") }
-        } else {
-            add("video_header")
-            if (videoItems.isEmpty()) add("video_empty")
-            else videoItems.indices.forEach { add("vid_$it") }
-            add("music_header")
-            if (musicTracks.isEmpty()) add("music_empty")
-            else musicTracks.indices.forEach { add("mus_$it") }
-        }
-    }
-    val colState = remember(rowIds) {
-        io.github.ryanwang2333.rw_player.ui.focus.RwTvFocusColumnState(rowIds)
-    }
-
-    LaunchedEffect(selectedSeries?.id) {
-        withFrameNanos { }
-        withFrameNanos { }
-        colState.requestRow("toolbar")
-    }
-
-    val badgeText = "影视 ${videoItems.size} · 音乐 ${musicTracks.size}"
-    val badgeColor = if (videoItems.isNotEmpty() || musicTracks.isNotEmpty()) AccentGreen else TextSecondary
-
-    RwTvFocusColumn(
-        state = colState,
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 36.dp, vertical = 22.dp),
-        verticalSpacing = 10.dp,
-    ) { state ->
-        RwTvFocusSlot(state, "tabs") { nav ->
-            TopTabHeader(nav, currentTab, badgeText, badgeColor, onSelectTab)
-        }
-
-        RwTvFocusSlot(state, "toolbar") { nav ->
-            RwTvFocusRow(
-                rowNav = nav,
-                policy = TvRowEntryPolicy.FirstItem,
-                horizontalSpacing = 10.dp,
-            ) { firstReq ->
-                if (selectedSeries != null) {
-                    RwTvActionButton(
-                        label = "← 返回片库",
-                        accent = AccentBlue,
-                        modifier = Modifier
-                            .focusRequester(firstReq)
-                            .rwHorizontalBoundary(isFirst = true, isLast = false),
-                        onClick = { onSelectSeries(null) },
-                    )
-                } else {
-                    RwTvActionButton(
-                        label = if (busy) "刷新中..." else "刷新真库",
-                        accent = AccentBlue,
-                        enabled = !busy && settings.isConfigured,
-                        modifier = Modifier
-                            .focusRequester(firstReq)
-                            .rwHorizontalBoundary(isFirst = true, isLast = false),
-                        onClick = onRefreshLibrary,
-                    )
-                }
-                RwTvActionButton(
-                    label = if (audioState.isPlaying) "暂停音乐" else "继续音乐",
-                    accent = AccentGreen,
-                    onClick = onToggleAudio,
-                )
-                RwTvActionButton(
-                    label = "停止音乐",
-                    accent = AccentRed,
-                    modifier = Modifier.rwHorizontalBoundary(isFirst = false, isLast = true),
-                    onClick = onStopAudio,
-                )
-                Text(
-                    text = "音乐=${audioState.state} · ${audioState.codec.ifEmpty { "—" }} " +
-                        "${audioState.positionMs / 1000}s/${audioState.durationMs / 1000}s",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-        }
-
-        if (selectedSeries != null) {
-            RwTvFocusSlot(state, "series_info") { nav ->
-                RwTvInfoCard(
-                    title = selectedSeries.title,
-                    rowNav = nav,
-                ) {
-                    val meta = listOfNotNull(
-                        selectedSeries.year?.toString(),
-                        selectedSeries.seriesStatusLabel,
-                        selectedSeries.episodeSummaryBadge,
-                    ).joinToString(" · ")
-                    Text(text = meta.ifBlank { "剧集分集列表" }, color = AccentAmber, fontSize = 12.sp)
-                    if (selectedSeries.overview.isNotBlank()) {
-                        Text(
-                            text = selectedSeries.overview,
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            episodeRows.forEachIndexed { idx, (seasonName, ep) ->
-                RwTvFocusSlot(state, "ep_$idx") { nav ->
-                    LibraryItemRowCard(
-                        title = "$seasonName · ${ep.displayName}",
-                        subtitle = ep.normalizedPath,
-                        badge = ep.qualityBadges.firstOrNull() ?: "播放",
-                        accent = AccentBlue,
-                        rowNav = nav,
-                        onClick = {
-                            onPlayVideo("${selectedSeries.title} ${ep.displayName}", ep.filePath, ep.sizeBytes)
-                        },
-                    )
-                }
-            }
-        } else {
-            RwTvFocusSlot(state, "video_header") { nav ->
-                RwTvInfoCard(title = "影视库（rw_catalog.json · 确定键通过本地 Rust 代理起播）", rowNav = nav) {
-                    Text(
-                        text = if (settings.isConfigured) "当前源：${settings.baseUrl}" else "请先前往「连接与设置」配置并连接 OpenList",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                    )
-                }
-            }
-
-            if (videoItems.isEmpty()) {
-                RwTvFocusSlot(state, "video_empty") { nav ->
-                    RwTvInfoCard(title = "暂无影视索引条目", rowNav = nav) {
-                        Text(text = "确认服务已部署 rw_catalog.json 或在设置页手动填入索引地址。", color = TextSecondary, fontSize = 12.sp)
-                    }
-                }
-            } else {
-                videoItems.forEachIndexed { idx, item ->
-                    RwTvFocusSlot(state, "vid_$idx") { nav ->
-                        val badge = listOfNotNull(
-                            item.seriesStatusLabel,
-                            item.episodeSummaryBadge,
-                            item.qualityBadges.firstOrNull(),
-                        ).distinct().joinToString(" · ")
-                        val sub = if (item.isMovie) {
-                            item.filePath.orEmpty()
-                        } else {
-                            "剧集/动漫 · ${item.seasons.size} 季 · 确定键展开选集"
-                        }
-                        LibraryItemRowCard(
-                            title = item.title,
-                            subtitle = sub,
-                            badge = badge.ifBlank { if (item.isMovie) "电影" else "剧集" },
-                            accent = AccentBlue,
-                            rowNav = nav,
-                            onClick = {
-                                if (item.isMovie && !item.filePath.isNullOrBlank()) {
-                                    onPlayVideo(item.title, item.filePath, item.sizeBytes)
-                                } else if (item.allEpisodes.isNotEmpty()) {
-                                    onSelectSeries(item)
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-
-            RwTvFocusSlot(state, "music_header") { nav ->
-                RwTvInfoCard(
-                    title = "无损音乐目录（${settings.musicRootPath} · 确定键经 RwAudioService 后台播放）",
-                    rowNav = nav,
-                    accentColor = AccentGreen,
-                ) {
-                    Text(text = "共 ${musicTracks.size} 首支持音频文件", color = TextSecondary, fontSize = 12.sp)
-                }
-            }
-
-            if (musicTracks.isEmpty()) {
-                RwTvFocusSlot(state, "music_empty") { nav ->
-                    RwTvInfoCard(title = "音乐目录为空或未读取", rowNav = nav, accentColor = AccentGreen) {
-                        Text(text = "可在「连接与设置」核对音乐目录路径后点击「刷新真库」。", color = TextSecondary, fontSize = 12.sp)
-                    }
-                }
-            } else {
-                musicTracks.forEachIndexed { idx, track ->
-                    RwTvFocusSlot(state, "mus_$idx") { nav ->
-                        LibraryItemRowCard(
-                            title = track.title,
-                            subtitle = track.filePath,
-                            badge = track.formatLabel,
-                            accent = AccentGreen,
-                            rowNav = nav,
-                            onClick = { onPlayMusic(track) },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun LibraryItemRowCard(
-    title: String,
-    subtitle: String,
-    badge: String,
-    accent: Color,
-    rowNav: RwTvRowNav,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .focusRequester(rowNav.self)
-            .rwHorizontalBoundary(isFirst = true, isLast = true),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = CardSurface,
-            focusedContainerColor = CardSurfaceFocused,
-            contentColor = TextPrimary,
-            focusedContentColor = Color.White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(border = BorderStroke(1.dp, BorderSubtle)),
-            focusedBorder = Border(border = BorderStroke(2.dp, accent)),
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = badge,
-                color = accent,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-    }
-}
-
-@Composable
-private fun DiagnosticsTab(
-    currentTab: Step2Tab,
-    onSelectTab: (Step2Tab) -> Unit,
-    probeData: Map<String, Any>,
-    memoryTier: String,
-    proxyState: CoreProxyNative.ProxyState,
-    audioState: AudioBridge.AudioStateSnapshot,
-    playerState: PlayerBridge.PlayerSnapshot,
-    afrMode: String,
-    hdrMode: String,
-    onLaunchPlayer: (url: String, subUrl: String) -> Unit,
-    onLaunchExternal: (url: String) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var videoUrl by remember { mutableStateOf("") }
-    var subtitleUrl by remember { mutableStateOf("") }
-    var audioUrl by remember { mutableStateOf("") }
-    var proxyBusy by remember { mutableStateOf(false) }
-
-    val colState = rememberRwTvFocusColumnState(
-        "tabs",
-        "hw_info",
-        "proxy_info",
-        "proxy_actions",
-        "video_url",
-        "sub_url",
-        "video_actions",
-        "audio_url",
-        "audio_actions",
-        "player_diag",
-        "clear_row",
-    )
-
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        withFrameNanos { }
-        colState.requestRow("proxy_actions")
-    }
-
-    val totalMemBytes = (probeData["totalMemBytes"] as? Number)?.toLong() ?: 0L
-    val totalMemGb = totalMemBytes / (1024.0 * 1024.0 * 1024.0)
-    val poolLimitMb = CoreProxyNative.poolLimitMbForTier(memoryTier)
-    val exoBufferMb = PlayerActivity.resolveBufferMb(memoryTier)
-    val assCacheMb = SubtitleAssController.cacheSizeMbForTier(memoryTier)
-    val hdrTypes = (probeData["hdrTypes"] as? List<*>)?.joinToString(", ").orEmpty().ifEmpty { "SDR" }
-    val dvP5 = probeData["dvSupportsP5"] == true
-    val dvP7 = probeData["dvSupportsP7"] == true
-    val dvP8 = probeData["dvSupportsP8"] == true
-    val hwAv1 = probeData["hasHwAv1"] == true
-    val tunneledHevc = probeData["hasTunneledHevc"] == true
-    val uiRes = "${probeData["uiWidthPx"] ?: 0}x${probeData["uiHeightPx"] ?: 0}"
-    val refreshRates = (probeData["refreshRates"] as? List<*>)?.joinToString("/") ?: "—"
-    @Suppress("UNCHECKED_CAST")
-    val passthrough = (probeData["audioPassthrough"] as? Map<String, Boolean>)
-        ?.filterValues { it }?.keys?.joinToString(", ")
-        .orEmpty()
-        .ifEmpty { "仅 PCM / FFmpeg 软解" }
-
-    RwTvFocusColumn(
-        state = colState,
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 36.dp, vertical = 22.dp),
-        verticalSpacing = 11.dp,
-    ) { state ->
-        RwTvFocusSlot(state, "tabs") { nav ->
-            TopTabHeader(
-                rowNav = nav,
-                currentTab = currentTab,
-                badgeText = "ABI: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}",
-                badgeColor = AccentBlue,
-                onSelectTab = onSelectTab,
-            )
-        }
-
-        RwTvFocusSlot(state, "hw_info") { nav ->
-            RwTvInfoCard(title = "硬件与内存分档（TvCapabilityProbe）", rowNav = nav) {
-                InfoLine("实测总 RAM", "${"%.2f".format(Locale.US, totalMemGb)} GB (档位: $memoryTier)")
-                InfoLine("缓冲与缓存上限", "Rust=${poolLimitMb}MB · Exo=${exoBufferMb}MB · ASS=${assCacheMb}MB (OVERLAY_CANVAS ≤1080p)")
-                InfoLine("显示与 HDR", "$uiRes · ${refreshRates}Hz | $hdrTypes | P5=$dvP5 P7=$dvP7 P8=$dvP8")
-                InfoLine("硬解与直通", "AV1=$hwAv1 · Tunneled HEVC=$tunneledHevc | 音频直通: $passthrough")
-            }
-        }
-
-        RwTvFocusSlot(state, "proxy_info") { nav ->
-            RwTvInfoCard(
-                title = "Rust core-proxy JNI 状态",
-                rowNav = nav,
-                borderColor = if (proxyState.loadError != null || proxyState.lastHealthOk == false) AccentRed else BorderSubtle,
-            ) {
-                Text(
-                    text = if (proxyState.running) "● 运行中 127.0.0.1:${proxyState.port}（池上限 ${proxyState.poolLimitMb} MB）"
-                    else "○ 未运行（${proxyState.lastMessage}）",
-                    color = if (proxyState.running) AccentGreen else TextSecondary,
-                    fontSize = 13.sp,
-                )
-                Text(
-                    text = "JNI 加载=${proxyState.libraryLoaded} · 健康探活=${proxyState.lastHealthOk ?: "未检测"}",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-                proxyState.loadError?.takeIf { it.isNotBlank() }?.let { err ->
-                    Text(text = "异常详情: $err", color = AccentRed, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                }
-            }
-        }
-
-        RwTvFocusSlot(state, "proxy_actions") { nav ->
-            RwTvFocusRow(rowNav = nav, policy = TvRowEntryPolicy.FirstItem) { firstReq ->
-                RwTvActionButton(
-                    label = if (proxyBusy) "执行中..." else "启动代理",
-                    accent = AccentBlue,
-                    enabled = !proxyBusy,
-                    modifier = Modifier.focusRequester(firstReq).rwHorizontalBoundary(true, false),
-                    onClick = {
-                        proxyBusy = true
-                        scope.launch {
-                            try {
-                                val res = withContext(Dispatchers.IO) { CoreProxyNative.startForMemoryTier(memoryTier) }
-                                if (!res.ok) PlayerBridge.emitError("core-proxy", "PROXY_START_FAILED", res.error ?: "启动失败")
-                            } catch (t: Throwable) {
-                                CoreProxyNative.reportFailure("启动代理", t)
-                                PlayerBridge.emitError("core-proxy", t.javaClass.simpleName, t.message.orEmpty())
-                            } finally { proxyBusy = false }
-                        }
-                    },
-                )
-                RwTvActionButton(
-                    label = "健康探活",
-                    accent = AccentGreen,
-                    enabled = !proxyBusy,
-                    onClick = {
-                        proxyBusy = true
-                        scope.launch {
-                            try {
-                                val h = withContext(Dispatchers.IO) { CoreProxyNative.healthCheck() }
-                                if (!h.ok) PlayerBridge.emitError("core-proxy", "HEALTH_FAIL", h.error ?: "探活失败")
-                            } catch (t: Throwable) {
-                                CoreProxyNative.reportFailure("健康探活", t)
-                            } finally { proxyBusy = false }
-                        }
-                    },
-                )
-                RwTvActionButton(
-                    label = "重建连接池",
-                    accent = AccentAmber,
-                    enabled = !proxyBusy,
-                    onClick = { scope.launch(Dispatchers.IO) { CoreProxyNative.resetNetwork() } },
-                )
-                RwTvActionButton(
-                    label = "停止代理",
-                    accent = AccentRed,
-                    enabled = !proxyBusy,
-                    modifier = Modifier.rwHorizontalBoundary(false, true),
-                    onClick = { scope.launch(Dispatchers.IO) { CoreProxyNative.stop() } },
-                )
-            }
-        }
-
-        RwTvFocusSlot(state, "video_url") {
-            RwTvTextField(
-                label = "视频地址",
-                value = videoUrl,
-                onValueChange = { videoUrl = it },
-            )
-        }
-
-        RwTvFocusSlot(state, "sub_url") {
-            RwTvTextField(
-                label = "字幕地址",
-                value = subtitleUrl,
-                onValueChange = { subtitleUrl = it },
-            )
-        }
-
-        RwTvFocusSlot(state, "video_actions") { nav ->
-            RwTvFocusRow(rowNav = nav, policy = TvRowEntryPolicy.FirstItem) { firstReq ->
-                RwTvActionButton(
-                    label = "启动 PlayerActivity",
-                    accent = AccentBlue,
-                    modifier = Modifier.focusRequester(firstReq).rwHorizontalBoundary(true, false),
-                    onClick = { onLaunchPlayer(videoUrl, subtitleUrl) },
-                )
-                RwTvActionButton(
-                    label = "外部播放器打开",
-                    accent = AccentAmber,
-                    onClick = { onLaunchExternal(videoUrl) },
-                )
-                RwTvActionButton(
-                    label = "AFR:$afrMode / HDR:$hdrMode",
-                    accent = TextSecondary,
-                    modifier = Modifier.rwHorizontalBoundary(false, true),
-                    onClick = { },
-                )
-            }
-        }
-
-        RwTvFocusSlot(state, "audio_url") {
-            RwTvTextField(
-                label = "音频地址",
-                value = audioUrl,
-                onValueChange = { audioUrl = it },
-            )
-        }
-
-        RwTvFocusSlot(state, "audio_actions") { nav ->
-            RwTvFocusRow(rowNav = nav, policy = TvRowEntryPolicy.FirstItem) { firstReq ->
-                RwTvActionButton(
-                    label = "启动播音",
-                    accent = AccentGreen,
-                    modifier = Modifier.focusRequester(firstReq).rwHorizontalBoundary(true, false),
-                    onClick = { AudioBridge.playSingle(audioUrl) },
-                )
-                RwTvActionButton(
-                    label = if (audioState.isPlaying) "暂停" else "继续",
-                    accent = AccentBlue,
-                    onClick = { AudioBridge.togglePlayPause() },
-                )
-                RwTvActionButton(
-                    label = "停止",
-                    accent = AccentRed,
-                    modifier = Modifier.rwHorizontalBoundary(false, true),
-                    onClick = { AudioBridge.stop() },
-                )
-                Text(
-                    text = "${audioState.state} · ${audioState.codec.ifEmpty { "—" }} ${audioState.sampleRate}Hz ${audioState.bitDepth}bit",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-        }
-
-        RwTvFocusSlot(state, "player_diag") { nav ->
-            RwTvInfoCard(
-                title = "最近播放器 / JNI 事件与错误诊断",
-                rowNav = nav,
-                borderColor = if (playerState.lastErrorMessage != null) AccentRed else BorderSubtle,
-            ) {
-                Text(
-                    text = playerState.lastEventSummary,
-                    color = if (playerState.lastErrorMessage != null) AccentRed else TextPrimary,
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-                Text(
-                    text = "codec=${playerState.codec} · ${playerState.width}x${playerState.height} · ${playerState.colorSpace} · closeReason=${playerState.lastCloseReason ?: "—"}",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-        }
-
-        RwTvFocusSlot(state, "clear_row") { nav ->
-            RwTvFocusRow(rowNav = nav, policy = TvRowEntryPolicy.FirstItem) { firstReq ->
-                RwTvActionButton(
-                    label = "清空诊断日志",
-                    accent = TextSecondary,
-                    modifier = Modifier.focusRequester(firstReq).rwHorizontalBoundary(true, true),
-                    onClick = { PlayerBridge.clearDiagnostics() },
-                )
-            }
-        }
-    }
-}
-
 private fun catalogKindLabel(kind: CatalogSourceKind): String = when (kind) {
     CatalogSourceKind.CUSTOM_URL -> "自定义索引"
     CatalogSourceKind.AUTO_DISCOVERED -> "自动发现"
     CatalogSourceKind.OPENLIST_ROOT -> "网盘根目录"
     CatalogSourceKind.NONE -> "未索引"
-}
-
-@Composable
-private fun InfoLine(label: String, value: String) {
-    Row {
-        Text(text = "$label：", color = TextSecondary, fontSize = 12.sp)
-        Text(text = value, color = TextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-    }
 }

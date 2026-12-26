@@ -57,6 +57,12 @@
 -keep class okhttp3.** { *; }
 -keep interface okhttp3.** { *; }
 
+# ==================== Coil 图片加载 ====================
+-keep class coil.** { *; }
+-keep interface coil.** { *; }
+-keep class * implements coil.util.Logger { *; }
+-dontwarn coil.**
+
 # ==================== RwPlayer 原生模块 & 跨边界数据类 ====================
 -keep class io.github.ryanwang2333.rw_player.data.** { *; }
 -keep class io.github.ryanwang2333.rw_player.player.** { *; }
