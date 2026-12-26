@@ -4,10 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -16,10 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -62,10 +60,8 @@ import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 import io.github.ryanwang2333.rw_player.ui.theme.tabularTextStyle
 
 /**
- * 全屏二级详情页（Step 3）：
- * - 零虚拟返回按钮，纯遥控器返回键退回首页并精准恢复原海报焦点；
- * - 沉浸式全屏 Backdrop + 深炭黑渐变遮罩 + 左侧 2:3 精致海报 + 右侧元数据与简介卡片；
- * - 电影支持「立即播放」「外部播放」；剧集额外提供多季切换胶囊排与横向分集卡片排，并传入完整跨季队列支持播放器内切集。
+ * 全屏二级详情页（常驻 `Column(verticalScroll)` + `Row(horizontalScroll)`，零懒加载回收悬空）：
+ * 零虚拟返回按钮，纯遥控器返回键关闭覆层退回首页原位。
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -83,7 +79,9 @@ fun MediaDetailScreen(
     val activeSeason = seasons.getOrNull(selectedSeasonIdx.coerceIn(0, (seasons.size - 1).coerceAtLeast(0)))
 
     val playBtnFocus = remember { FocusRequester() }
-    val extBtnFocus = remember { FocusRequester() }
+    val verticalScroll = rememberScrollState()
+    val seasonScroll = rememberScrollState()
+    val episodeScroll = remember(activeSeason?.seasonNumber) { androidx.compose.foundation.ScrollState(0) }
 
     LaunchedEffect(item.id) {
         withFrameNanos { }
@@ -99,7 +97,6 @@ fun MediaDetailScreen(
             .fillMaxSize()
             .background(RwTvColors.Background),
     ) {
-        // 沉浸式全屏 Backdrop 背景
         RwBackdropImage(
             url = backdropUrl,
             contentDescription = item.title,
@@ -133,209 +130,201 @@ fun MediaDetailScreen(
         )
 
         ProvideRwTvPivotScroll {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 42.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(verticalScroll)
+                    .padding(horizontal = 48.dp, vertical = 42.dp),
                 verticalArrangement = Arrangement.spacedBy(26.dp),
             ) {
                 // 上半部：左 2:3 海报 + 右元数据与主操作排
-                item(key = "detail_header") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(32.dp),
-                        verticalAlignment = Alignment.Top,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(32.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(210.dp)
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, RwTvColors.RimBorderStrong, RoundedCornerShape(14.dp)),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(210.dp)
-                                .aspectRatio(2f / 3f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(1.dp, RwTvColors.RimBorderStrong, RoundedCornerShape(14.dp)),
-                        ) {
-                            RwPosterImage(
-                                url = posterUrl,
-                                title = item.title,
-                                imageLoader = imageLoader,
-                                bearerToken = authToken,
-                                authOriginUrl = catalog.catalogUrl,
-                                modifier = Modifier.fillMaxSize(),
+                        RwPosterImage(
+                            url = posterUrl,
+                            title = item.title,
+                            imageLoader = imageLoader,
+                            bearerToken = authToken,
+                            authOriginUrl = catalog.catalogUrl,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Text(
+                            text = item.title,
+                            color = RwTvColors.OnSurface,
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
+                        if (item.originalTitle.isNotBlank() && item.originalTitle != item.title) {
+                            Text(
+                                text = item.originalTitle,
+                                color = RwTvColors.TextMuted,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = item.title,
-                                color = RwTvColors.OnSurface,
-                                fontSize = 36.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            item.year?.let { RwMetaBadge(it.toString(), RwBadgeTone.NEUTRAL) }
+                            CatalogViewHelpers.formatRating(item.rating)?.let {
+                                RwMetaBadge(it, RwBadgeTone.RATING)
+                            }
+                            item.qualityBadges.take(2).forEach { q ->
+                                RwMetaBadge(q, RwBadgeTone.QUALITY)
+                            }
+                            item.seriesStatusLabel?.let { st ->
+                                RwMetaBadge(st, RwBadgeTone.ONLINE)
+                            }
+                            item.episodeSummaryBadge?.takeIf { !item.isMovie }?.let { ep ->
+                                RwMetaBadge(ep, RwBadgeTone.ACCENT)
+                            }
+                        }
 
-                            if (item.originalTitle.isNotBlank() && item.originalTitle != item.title) {
+                        if (item.genres.isNotEmpty() || item.region.isNotBlank()) {
+                            val metaLine = listOfNotNull(
+                                item.region.takeIf { it.isNotBlank() },
+                                item.genres.take(4).joinToString(" / ").takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            Text(
+                                text = metaLine,
+                                color = RwTvColors.OnSurfaceVariant,
+                                fontSize = 13.sp,
+                            )
+                        }
+
+                        if (item.overview.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0x99191B23))
+                                    .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                            ) {
                                 Text(
-                                    text = item.originalTitle,
-                                    color = RwTvColors.TextMuted,
-                                    fontSize = 15.sp,
-                                    maxLines = 1,
+                                    text = item.overview,
+                                    color = RwTvColors.OnSurfaceVariant,
+                                    fontSize = 14.sp,
+                                    lineHeight = 22.sp,
+                                    maxLines = 5,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                        }
 
-                            // 统一 RwMetaBadge 胶囊排
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                item.year?.let { RwMetaBadge(it.toString(), RwBadgeTone.NEUTRAL) }
-                                CatalogViewHelpers.formatRating(item.rating)?.let {
-                                    RwMetaBadge(it, RwBadgeTone.RATING)
-                                }
-                                item.qualityBadges.take(2).forEach { q ->
-                                    RwMetaBadge(q, RwBadgeTone.QUALITY)
-                                }
-                                item.seriesStatusLabel?.let { st ->
-                                    RwMetaBadge(st, RwBadgeTone.ONLINE)
-                                }
-                                item.episodeSummaryBadge?.takeIf { !item.isMovie }?.let { ep ->
-                                    RwMetaBadge(ep, RwBadgeTone.ACCENT)
-                                }
-                            }
+                        Spacer(modifier = Modifier.height(2.dp))
 
-                            if (item.genres.isNotEmpty() || item.region.isNotBlank()) {
-                                val metaLine = listOfNotNull(
-                                    item.region.takeIf { it.isNotBlank() },
-                                    item.genres.take(4).joinToString(" / ").takeIf { it.isNotBlank() },
-                                ).joinToString(" · ")
-                                Text(
-                                    text = metaLine,
-                                    color = RwTvColors.OnSurfaceVariant,
-                                    fontSize = 13.sp,
-                                )
-                            }
-
-                            // 精炼简介卡片
-                            if (item.overview.isNotBlank()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0x99191B23))
-                                        .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(12.dp))
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                ) {
-                                    Text(
-                                        text = item.overview,
-                                        color = RwTvColors.OnSurfaceVariant,
-                                        fontSize = 14.sp,
-                                        lineHeight = 22.sp,
-                                        maxLines = 5,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(2.dp))
-
-                            // 主操作排（进入详情页自动聚焦「立即播放」；不硬绑下方 LazyRow 第 0 项，防止横滑回收后卡死）
-                            Row(
-                                modifier = Modifier.focusGroup(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                DetailPrimaryButton(
-                                    label = "立即播放",
-                                    primary = true,
-                                    modifier = Modifier
-                                        .focusRequester(playBtnFocus)
-                                        .rwHorizontalBoundary(isFirst = true, isLast = false),
-                                    onClick = {
-                                        if (!item.isMovie && activeSeason != null && activeSeason.episodes.isNotEmpty()) {
-                                            onPlayEpisode(item, activeSeason, activeSeason.episodes.first())
-                                        } else {
-                                            onPlayMovie(item)
-                                        }
-                                    },
-                                )
-                                DetailPrimaryButton(
-                                    label = "外部播放",
-                                    primary = false,
-                                    modifier = Modifier
-                                        .focusRequester(extBtnFocus)
-                                        .rwHorizontalBoundary(isFirst = false, isLast = true),
-                                    onClick = {
-                                        if (!item.isMovie && activeSeason != null && activeSeason.episodes.isNotEmpty()) {
-                                            onOpenExternal(item, activeSeason, activeSeason.episodes.first())
-                                        } else {
-                                            onOpenExternal(item, null, null)
-                                        }
-                                    },
-                                )
-                            }
+                        Row(
+                            modifier = Modifier.focusGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            DetailPrimaryButton(
+                                label = "立即播放",
+                                primary = true,
+                                modifier = Modifier
+                                    .focusRequester(playBtnFocus)
+                                    .rwHorizontalBoundary(isFirst = true, isLast = false),
+                                onClick = {
+                                    if (!item.isMovie && activeSeason != null && activeSeason.episodes.isNotEmpty()) {
+                                        onPlayEpisode(item, activeSeason, activeSeason.episodes.first())
+                                    } else {
+                                        onPlayMovie(item)
+                                    }
+                                },
+                            )
+                            DetailPrimaryButton(
+                                label = "外部播放",
+                                primary = false,
+                                modifier = Modifier.rwHorizontalBoundary(isFirst = false, isLast = true),
+                                onClick = {
+                                    if (!item.isMovie && activeSeason != null && activeSeason.episodes.isNotEmpty()) {
+                                        onOpenExternal(item, activeSeason, activeSeason.episodes.first())
+                                    } else {
+                                        onOpenExternal(item, null, null)
+                                    }
+                                },
+                            )
                         }
                     }
                 }
 
-                // 多季选择胶囊排（仅多季剧集展示）
+                // 多季选择胶囊排
                 if (!item.isMovie && seasons.size > 1) {
-                    item(key = "detail_seasons") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                text = "选季",
-                                color = RwTvColors.OnSurface,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            LazyRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRestorer()
-                                    .focusGroup(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                itemsIndexed(seasons) { idx, season ->
-                                    val selected = idx == selectedSeasonIdx
-                                    Surface(
-                                        onClick = { selectedSeasonIdx = idx },
-                                        modifier = Modifier.rwHorizontalBoundary(
-                                            isFirst = idx == 0,
-                                            isLast = idx == seasons.lastIndex,
-                                        ),
-                                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(999.dp)),
-                                        colors = ClickableSurfaceDefaults.colors(
-                                            containerColor = if (selected) RwTvColors.Accent else RwTvColors.SurfaceLow,
-                                            focusedContainerColor = RwTvColors.Primary,
-                                            contentColor = if (selected) RwTvColors.OnAccent else RwTvColors.OnSurface,
-                                            focusedContentColor = RwTvColors.SurfaceLowest,
-                                        ),
-                                        border = ClickableSurfaceDefaults.border(
-                                            border = Border(
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (selected) RwTvColors.Primary.copy(alpha = 0.5f) else RwTvColors.RimBorderStrong,
-                                                ),
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "选季",
+                            color = RwTvColors.OnSurface,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(seasonScroll),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            seasons.forEachIndexed { idx, season ->
+                                val selected = idx == selectedSeasonIdx
+                                Surface(
+                                    onClick = { selectedSeasonIdx = idx },
+                                    modifier = Modifier.rwHorizontalBoundary(
+                                        isFirst = idx == 0,
+                                        isLast = idx == seasons.lastIndex,
+                                    ),
+                                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(999.dp)),
+                                    colors = ClickableSurfaceDefaults.colors(
+                                        containerColor = if (selected) RwTvColors.Accent else RwTvColors.SurfaceLow,
+                                        focusedContainerColor = RwTvColors.Primary,
+                                        contentColor = if (selected) RwTvColors.OnAccent else RwTvColors.OnSurface,
+                                        focusedContentColor = RwTvColors.SurfaceLowest,
+                                    ),
+                                    border = ClickableSurfaceDefaults.border(
+                                        border = Border(
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (selected) RwTvColors.Primary.copy(alpha = 0.5f) else RwTvColors.RimBorderStrong,
                                             ),
-                                            focusedBorder = Border(border = BorderStroke(2.dp, Color.White)),
                                         ),
+                                        focusedBorder = Border(border = BorderStroke(2.dp, Color.White)),
+                                    ),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(
-                                                text = season.displayName,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                            Text(
-                                                text = "${season.episodes.size}",
-                                                fontSize = 12.sp,
-                                                style = tabularTextStyle(FontWeight.Medium),
-                                            )
-                                        }
+                                        Text(
+                                            text = season.displayName,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "${season.episodes.size}",
+                                            fontSize = 12.sp,
+                                            style = tabularTextStyle(FontWeight.Medium),
+                                        )
                                     }
                                 }
                             }
@@ -343,46 +332,40 @@ fun MediaDetailScreen(
                     }
                 }
 
-                // 横向分集卡片排（剧集专属）
+                // 横向分集卡片排
                 if (!item.isMovie && activeSeason != null && activeSeason.episodes.isNotEmpty()) {
-                    item(key = "detail_episodes_${activeSeason.seasonNumber}") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = "分集",
-                                    color = RwTvColors.OnSurface,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                RwMetaBadge(
-                                    text = "共 ${activeSeason.episodes.size} 集",
-                                    tone = RwBadgeTone.NEUTRAL,
-                                )
-                            }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "分集",
+                                color = RwTvColors.OnSurface,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            RwMetaBadge(
+                                text = "共 ${activeSeason.episodes.size} 集",
+                                tone = RwBadgeTone.NEUTRAL,
+                            )
+                        }
 
-                            LazyRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRestorer()
-                                    .focusGroup(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                itemsIndexed(
-                                    items = activeSeason.episodes,
-                                    key = { _, ep -> ep.normalizedPath },
-                                ) { idx, ep ->
-                                    EpisodeCard(
-                                        episode = ep,
-                                        modifier = Modifier.rwHorizontalBoundary(
-                                            isFirst = idx == 0,
-                                            isLast = idx == activeSeason.episodes.lastIndex,
-                                        ),
-                                        onClick = { onPlayEpisode(item, activeSeason, ep) },
-                                    )
-                                }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(episodeScroll),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            activeSeason.episodes.forEachIndexed { idx, ep ->
+                                EpisodeCard(
+                                    episode = ep,
+                                    modifier = Modifier.rwHorizontalBoundary(
+                                        isFirst = idx == 0,
+                                        isLast = idx == activeSeason.episodes.lastIndex,
+                                    ),
+                                    onClick = { onPlayEpisode(item, activeSeason, ep) },
+                                )
                             }
                         }
                     }

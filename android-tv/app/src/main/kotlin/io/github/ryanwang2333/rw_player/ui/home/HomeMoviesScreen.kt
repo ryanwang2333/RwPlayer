@@ -5,10 +5,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -17,10 +17,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,11 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -69,10 +65,11 @@ import io.github.ryanwang2333.rw_player.ui.theme.tabularTextStyle
 import kotlinx.coroutines.delay
 
 /**
- * 1:1 对齐桌面端暗黑影院审美的 Android TV「影视」首页：
- * - 顶部 Hero 聚光灯大横幅（约首屏 46% 高度），跟随首排高亮短防抖平滑淡入；
- * - 下方多行 2:3 电影海报墙（TV Pivot 滚动 + 行内焦点记忆）；
- * - 点击任意海报直达全屏详情页，返回时精确恢复原海报焦点。
+ * 暗黑影院 Android TV「影视」首页：
+ * - **彻底取消 `LazyColumn`/`LazyRow` 懒加载**，改用常驻 `Column(verticalScroll)` + `Row(horizontalScroll)`，
+ *   所有节点永不回收销毁，彻底根治 D-Pad 悬空失焦与滑到底部卡死问题；
+ * - **彻底移除旧的「记住上次点开的视频并强制弹回」割裂逻辑**：方向键纯正遵循 2D 空间就近寻焦；
+ * - 图片仍由 Coil 按 RAM 分档限额（10%/14%/18%，80MB 磁盘，300x450 / 1280x720 显式尺寸）安全解码缓存。
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -81,11 +78,11 @@ fun HomeMoviesScreen(
     imageLoader: ImageLoader,
     authToken: String?,
     isSyncing: Boolean,
-    restorePosterKey: String?,
     focusSignal: Int,
-    onExitLeft: () -> Unit,
+    detailCloseSignal: Int,
+    onExitLeft: (FocusRequester?) -> Unit,
     onQuickPlay: (CatalogItem) -> Unit,
-    onOpenDetail: (CatalogItem, String) -> Unit,
+    onOpenDetail: (CatalogItem) -> Unit,
     onGoSettings: () -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -94,10 +91,10 @@ fun HomeMoviesScreen(
     var candidateHero by remember(defaultHero?.id) { mutableStateOf(defaultHero) }
     var activeHero by remember(defaultHero?.id) { mutableStateOf(defaultHero) }
 
-    // 跟随高亮短防抖切换 Hero，防止快速按键连扫时画面剧烈闪烁
+    // 跟随高亮短防抖切换 Hero，避免连按闪烁
     LaunchedEffect(candidateHero?.id) {
         if (candidateHero?.id != activeHero?.id) {
-            delay(280L)
+            delay(260L)
             activeHero = candidateHero
         }
     }
@@ -105,27 +102,42 @@ fun HomeMoviesScreen(
     val heroPlayFocus = remember { FocusRequester() }
     val heroDetailFocus = remember { FocusRequester() }
     val emptyBtnFocus = remember { FocusRequester() }
-    val posterRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    val firstSectionKey = sections.firstOrNull()?.let { s ->
-        s.items.firstOrNull()?.let { "${s.id}:${it.id}" }
+    val verticalScrollState = rememberScrollState()
+    var hasInitialFocused by remember { mutableStateOf(false) }
+    var transientDetailReturnReq by remember { mutableStateOf<FocusRequester?>(null) }
+
+    // 冷启动片库首次就绪时做一次初始落焦（彻底杜绝冷启动 FOCUSED=NONE）
+    LaunchedEffect(sections.isNotEmpty()) {
+        if (sections.isNotEmpty() && !hasInitialFocused) {
+            hasInitialFocused = true
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { heroPlayFocus.requestFocus() }
+        }
     }
 
-    fun reqFor(key: String): FocusRequester = posterRequesters.getOrPut(key) { FocusRequester() }
+    // 仅在显式切换 Tab 或从侧边栏按 → 无记录回退时落焦一次主入口
+    LaunchedEffect(focusSignal) {
+        if (focusSignal <= 0) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        if (sections.isEmpty()) {
+            runCatching { emptyBtnFocus.requestFocus() }
+        } else {
+            runCatching { heroPlayFocus.requestFocus() }
+        }
+    }
 
-    LaunchedEffect(focusSignal, sections.isEmpty(), restorePosterKey) {
+    // 关闭详情页覆层时仅消费一次即时焦点归还，并立刻清零（绝不残留弹去旧视频）
+    LaunchedEffect(detailCloseSignal) {
+        if (detailCloseSignal <= 0) return@LaunchedEffect
+        val target = transientDetailReturnReq
+        transientDetailReturnReq = null
         withFrameNanos { }
         withFrameNanos { }
-        when {
-            sections.isEmpty() -> runCatching { emptyBtnFocus.requestFocus() }
-            !restorePosterKey.isNullOrBlank() && posterRequesters.containsKey(restorePosterKey) -> {
-                val restored = runCatching {
-                    posterRequesters[restorePosterKey]?.requestFocus()
-                }.isSuccess
-                if (!restored) {
-                    runCatching { heroPlayFocus.requestFocus() }
-                }
-            }
-            else -> runCatching { heroPlayFocus.requestFocus() }
+        val ok = target != null && runCatching { target.requestFocus() }.isSuccess
+        if (!ok) {
+            runCatching { heroPlayFocus.requestFocus() }
         }
     }
 
@@ -166,7 +178,7 @@ fun HomeMoviesScreen(
                         primary = true,
                         modifier = Modifier
                             .focusRequester(emptyBtnFocus)
-                            .rwHorizontalBoundary(isFirst = true, isLast = false, onExitLeft = onExitLeft),
+                            .rwHorizontalBoundary(isFirst = true, isLast = false, onExitLeft = { onExitLeft(emptyBtnFocus) }),
                         onClick = onGoSettings,
                     )
                     HeroActionButton(
@@ -181,114 +193,107 @@ fun HomeMoviesScreen(
         return
     }
 
-    val activeHeroPosterKey = remember(activeHero?.id, sections) {
-        val heroId = activeHero?.id ?: return@remember ""
-        sections.firstOrNull()?.items?.firstOrNull { it.id == heroId }?.let {
-            "${sections.first().id}:${it.id}"
-        } ?: firstSectionKey.orEmpty()
-    }
-
     ProvideRwTvPivotScroll {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(RwTvColors.Background),
-            contentPadding = PaddingValues(bottom = 36.dp),
+                .background(RwTvColors.Background)
+                .verticalScroll(verticalScrollState)
+                .padding(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            // 顶部 Hero 聚光灯大横幅（首屏约 46% 高度）
-            if (activeHero != null) {
-                item(key = "hero_banner") {
-                    HeroSpotlightBanner(
-                        item = activeHero!!,
-                        backdropUrl = catalog.resolveImageUrl(activeHero!!.backdrop ?: activeHero!!.poster),
-                        imageLoader = imageLoader,
-                        authToken = authToken,
-                        authOriginUrl = catalog.catalogUrl,
-                        playFocus = heroPlayFocus,
-                        detailFocus = heroDetailFocus,
-                        onExitLeft = onExitLeft,
-                        onPlay = { onQuickPlay(activeHero!!) },
-                        onDetail = { onOpenDetail(activeHero!!, activeHeroPosterKey) },
-                    )
-                }
+            // 顶部 Hero 聚光灯大横幅（常驻，绝不随滚动销毁）
+            activeHero?.let { hero ->
+                HeroSpotlightBanner(
+                    item = hero,
+                    backdropUrl = catalog.resolveImageUrl(hero.backdrop ?: hero.poster),
+                    imageLoader = imageLoader,
+                    authToken = authToken,
+                    authOriginUrl = catalog.catalogUrl,
+                    playFocus = heroPlayFocus,
+                    detailFocus = heroDetailFocus,
+                    onExitLeft = { onExitLeft(heroPlayFocus) },
+                    onPlay = { onQuickPlay(hero) },
+                    onDetail = {
+                        transientDetailReturnReq = heroDetailFocus
+                        onOpenDetail(hero)
+                    },
+                )
             }
 
-            // 分类 2:3 电影海报墙
+            // 全常驻分类 2:3 电影海报墙（横向 horizontalScroll，零回收、零卡死）
             sections.forEachIndexed { sectionIdx, section ->
-                item(key = "section_${section.id}") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                val rowScrollState = rememberScrollState()
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 36.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 36.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = section.title,
-                                color = RwTvColors.OnSurface,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = section.items.size.toString(),
-                                color = RwTvColors.TextMuted,
-                                fontSize = 13.sp,
-                                style = tabularTextStyle(FontWeight.Medium),
-                            )
-                        }
+                        Text(
+                            text = section.title,
+                            color = RwTvColors.OnSurface,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = section.items.size.toString(),
+                            color = RwTvColors.TextMuted,
+                            fontSize = 13.sp,
+                            style = tabularTextStyle(FontWeight.Medium),
+                        )
+                    }
 
-                        LazyRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRestorer()
-                                .focusGroup(),
-                            contentPadding = PaddingValues(horizontal = 36.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            itemsIndexed(
-                                items = section.items,
-                                key = { _, it -> "${section.id}:${it.id}" },
-                            ) { idx, item ->
-                                val posterKey = "${section.id}:${item.id}"
-                                val posterUrl = catalog.resolveImageUrl(item.poster)
-                                val isFirstInRow = idx == 0
-                                val isLastInRow = idx == section.items.lastIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rowScrollState)
+                            .padding(horizontal = 36.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        section.items.forEachIndexed { idx, item ->
+                            val posterUrl = catalog.resolveImageUrl(item.poster)
+                            val isFirstInRow = idx == 0
+                            val isLastInRow = idx == section.items.lastIndex
+                            val cardFocus = remember(section.id, item.id) { FocusRequester() }
 
-                                MoviePosterCard(
-                                    item = item,
-                                    posterUrl = posterUrl,
-                                    imageLoader = imageLoader,
-                                    authToken = authToken,
-                                    authOriginUrl = catalog.catalogUrl,
-                                    modifier = Modifier
-                                        .focusRequester(reqFor(posterKey))
-                                        .onPreviewKeyEvent { ev ->
-                                            if (ev.type == KeyEventType.KeyDown) {
-                                                when {
-                                                    isFirstInRow && ev.key == Key.DirectionLeft -> {
-                                                        onExitLeft()
-                                                        true
-                                                    }
-                                                    isLastInRow && ev.key == Key.DirectionRight -> true
-                                                    else -> false
+                            MoviePosterCard(
+                                item = item,
+                                posterUrl = posterUrl,
+                                imageLoader = imageLoader,
+                                authToken = authToken,
+                                authOriginUrl = catalog.catalogUrl,
+                                modifier = Modifier
+                                    .focusRequester(cardFocus)
+                                    .onPreviewKeyEvent { ev ->
+                                        if (ev.type == KeyEventType.KeyDown) {
+                                            when {
+                                                isFirstInRow && ev.key == Key.DirectionLeft -> {
+                                                    onExitLeft(cardFocus)
+                                                    true
                                                 }
-                                            } else {
-                                                false
+                                                isLastInRow && ev.key == Key.DirectionRight -> true
+                                                else -> false
                                             }
+                                        } else {
+                                            false
                                         }
-                                        .onFocusChanged { fs ->
-                                            if (fs.isFocused && sectionIdx == 0) {
-                                                candidateHero = item
-                                            }
-                                        },
-                                    onClick = { onOpenDetail(item, posterKey) },
-                                )
-                            }
+                                    }
+                                    .onFocusChanged { fs ->
+                                        if (fs.isFocused && sectionIdx == 0) {
+                                            candidateHero = item
+                                        }
+                                    },
+                                onClick = {
+                                    transientDetailReturnReq = cardFocus
+                                    onOpenDetail(item)
+                                },
+                            )
                         }
                     }
                 }
@@ -319,7 +324,7 @@ private fun HeroSpotlightBanner(
     ) {
         Crossfade(
             targetState = backdropUrl,
-            animationSpec = tween(durationMillis = 360),
+            animationSpec = tween(durationMillis = 320),
             label = "heroBackdrop",
             modifier = Modifier.fillMaxSize(),
         ) { targetUrl ->
@@ -333,7 +338,6 @@ private fun HeroSpotlightBanner(
             )
         }
 
-        // 左侧深炭黑羽化遮罩（保证文字极度清晰）
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -346,7 +350,6 @@ private fun HeroSpotlightBanner(
                     ),
                 ),
         )
-        // 底部融入页面背景色
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -359,7 +362,6 @@ private fun HeroSpotlightBanner(
                 ),
         )
 
-        // 左侧叠层文案与按钮排
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -405,7 +407,6 @@ private fun HeroSpotlightBanner(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // 不再硬绑 LazyRow 第 0 号子项，避免第 0 项横滑被回收后形成悬空 FocusRequester 导致无法向下滑动
             Row(
                 modifier = Modifier.focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -511,7 +512,6 @@ private fun MoviePosterCard(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                // 克制徽章：右上清晰度，左下剧集集数
                 item.qualityBadges.firstOrNull()?.let { q ->
                     RwMetaBadge(
                         text = q,

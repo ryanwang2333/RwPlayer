@@ -8,7 +8,6 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,9 +15,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -27,8 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -57,10 +56,8 @@ import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 import io.github.ryanwang2333.rw_player.ui.theme.tabularTextStyle
 
 /**
- * 大屏暗黑无损音乐页（Step 3）：
- * - 对接真实 OpenList 音乐目录与 `RwAudioService` / `AudioBridge StateFlow`；
- * - 顶部播放控制卡实时显示曲目、采样率/位深/格式徽章、进度条与播停/上首/下首/停止；
- * - 下方曲目列表支持 D-Pad 流畅选择，确定键经 Rust `core-proxy` 代理流后台播放。
+ * 大屏暗黑无损音乐页（常驻 `Column(verticalScroll)`，零懒加载回收悬空）：
+ * 对接真实 OpenList 音乐目录与 `RwAudioService` / `AudioBridge StateFlow`。
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -71,7 +68,7 @@ fun MusicScreen(
     currentTrackIndex: Int,
     busy: Boolean,
     focusSignal: Int,
-    onExitLeft: () -> Unit,
+    onExitLeft: (FocusRequester?) -> Unit,
     onPlayTrackAt: (Int) -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevTrack: () -> Unit,
@@ -80,8 +77,11 @@ fun MusicScreen(
     onRefresh: () -> Unit,
 ) {
     val toggleFocus = remember { FocusRequester() }
+    val firstTrackFocus = remember { FocusRequester() }
+    val pageScroll = rememberScrollState()
 
     LaunchedEffect(focusSignal) {
+        if (focusSignal <= 0) return@LaunchedEffect
         withFrameNanos { }
         withFrameNanos { }
         runCatching { toggleFocus.requestFocus() }
@@ -98,10 +98,10 @@ fun MusicScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(RwTvColors.Background)
+            .verticalScroll(pageScroll)
             .padding(horizontal = 36.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // 顶部标题与当前播放控制卡
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -186,7 +186,6 @@ fun MusicScreen(
                 )
             }
 
-            // 简洁高对比进度轨
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -210,11 +209,13 @@ fun MusicScreen(
                 )
             }
 
-            // 播控按钮排（不硬绑下方 LazyColumn 第 0 项，防止列表滚动回收后悬空卡死）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusGroup(),
+                    .focusGroup()
+                    .focusProperties {
+                        down = if (tracks.isNotEmpty()) firstTrackFocus else FocusRequester.Cancel
+                    },
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -223,7 +224,7 @@ fun MusicScreen(
                     accent = RwTvColors.StatusOnline,
                     modifier = Modifier
                         .focusRequester(toggleFocus)
-                        .rwHorizontalBoundary(isFirst = true, isLast = false, onExitLeft = onExitLeft),
+                        .rwHorizontalBoundary(isFirst = true, isLast = false, onExitLeft = { onExitLeft(toggleFocus) }),
                     onClick = onTogglePlayPause,
                 )
                 MusicControlPill(
@@ -251,12 +252,11 @@ fun MusicScreen(
             }
         }
 
-        // 曲目列表
         if (tracks.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .height(220.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(RwTvColors.SurfaceLow)
                     .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(14.dp)),
@@ -269,27 +269,26 @@ fun MusicScreen(
                 )
             }
         } else {
-            LazyColumn(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .focusRestorer()
-                    .focusGroup(),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                    .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                itemsIndexed(
-                    items = tracks,
-                    key = { _, t -> t.filePath },
-                ) { idx, track ->
+                tracks.forEachIndexed { idx, track ->
                     val isCurrent = idx == currentTrackIndex
+                    val trackFocus = if (idx == 0) firstTrackFocus else remember(track.filePath) { FocusRequester() }
                     Surface(
                         onClick = { onPlayTrackAt(idx) },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(trackFocus)
+                            .focusProperties {
+                                if (idx == 0) up = toggleFocus
+                            }
                             .onPreviewKeyEvent { ev ->
                                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
-                                    onExitLeft()
+                                    onExitLeft(trackFocus)
                                     true
                                 } else if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight) {
                                     true

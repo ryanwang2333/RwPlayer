@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -65,11 +66,13 @@ enum class TvNavTab(val label: String) {
     DIAGNOSTICS("诊断"),
 }
 
+val SIDEBAR_COLLAPSED_WIDTH = 68.dp
+val SIDEBAR_EXPANDED_WIDTH = 184.dp
+
 /**
- * 参考 Wholphin 与桌面端暗黑磨砂审美的自动展开/收起 TV 左侧边栏：
- * - 未聚焦内容时保持 68.dp 细图标栏，将最大画面留给海报墙；
- * - 遥控器移入侧边栏时丝滑展开至 184.dp，展示图标 + 中文导航名；
- * - 严格打通 → 返回主内容区、↑/↓ 纵向切换、← 边界吸收不跑飞。
+ * 悬浮叠层暗黑影院侧边栏：
+ * - 外层以 Overlay 浮在内容区之上，展开/收起绝不推挤右侧布局坐标；
+ * - 右方向键交由宿主执行确定性常驻焦点交接，100% 消除 `FOCUSED=NONE` 失焦死锁。
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -82,8 +85,8 @@ fun RwTvSidebar(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val width by animateDpAsState(
-        targetValue = if (expanded) 184.dp else 68.dp,
-        animationSpec = tween(durationMillis = 180),
+        targetValue = if (expanded) SIDEBAR_EXPANDED_WIDTH else SIDEBAR_COLLAPSED_WIDTH,
+        animationSpec = tween(durationMillis = 150),
         label = "sidebarWidth",
     )
 
@@ -91,7 +94,11 @@ fun RwTvSidebar(
         modifier = modifier
             .width(width)
             .fillMaxHeight()
-            .background(RwTvColors.SidebarBg)
+            .then(
+                if (expanded) Modifier.shadow(elevation = 18.dp, ambientColor = Color.Black, spotColor = Color.Black)
+                else Modifier,
+            )
+            .background(if (expanded) Color(0xF5151720) else RwTvColors.SidebarBg)
             .border(width = 1.dp, color = RwTvColors.RimBorder)
             .onFocusChanged { expanded = it.hasFocus }
             .focusGroup()
@@ -99,7 +106,6 @@ fun RwTvSidebar(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.Start,
     ) {
-        // 品牌标识（极简方块徽标 + 展开文字）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -123,8 +129,8 @@ fun RwTvSidebar(
             }
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(100)),
+                enter = fadeIn(tween(130)),
+                exit = fadeOut(tween(80)),
             ) {
                 Text(
                     text = "RwPlayer",
@@ -193,7 +199,7 @@ fun RwTvSidebar(
                     SidebarIcon(tab = tab, tint = tint, modifier = Modifier.size(20.dp))
                     AnimatedVisibility(
                         visible = expanded,
-                        enter = fadeIn(tween(150)),
+                        enter = fadeIn(tween(130)),
                         exit = fadeOut(tween(80)),
                     ) {
                         Text(

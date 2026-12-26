@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.ImageLoader
@@ -56,6 +57,7 @@ import io.github.ryanwang2333.rw_player.ui.home.HomeMoviesScreen
 import io.github.ryanwang2333.rw_player.ui.image.RwImageLoader
 import io.github.ryanwang2333.rw_player.ui.music.MusicScreen
 import io.github.ryanwang2333.rw_player.ui.navigation.RwTvSidebar
+import io.github.ryanwang2333.rw_player.ui.navigation.SIDEBAR_COLLAPSED_WIDTH
 import io.github.ryanwang2333.rw_player.ui.navigation.TvNavTab
 import io.github.ryanwang2333.rw_player.ui.settings.DiagnosticsScreen
 import io.github.ryanwang2333.rw_player.ui.settings.SettingsScreen
@@ -252,12 +254,14 @@ private fun RwTvAppShell(
     var musicTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var activeMusicIndex by remember { mutableIntStateOf(-1) }
     var detailItem by remember { mutableStateOf<CatalogItem?>(null) }
-    var lastPosterKey by remember { mutableStateOf<String?>(null) }
 
     var connectStatusMsg by remember { mutableStateOf("尚未连接服务器") }
     var connectStatusOk by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
     var contentFocusSignal by remember { mutableIntStateOf(0) }
+    var detailCloseSignal by remember { mutableIntStateOf(0) }
+    // 仅记录当前页本次「按 ← 进侧边栏 → 立刻按 → 返回」的临时往返锚点，切 Tab 立即清空
+    var sidebarReturnRequester by remember { mutableStateOf<FocusRequester?>(null) }
 
     val sidebarRequesters = remember { TvNavTab.entries.associateWith { FocusRequester() } }
     val exitTracker = remember { DoubleBackExitTracker(windowMs = 2_000L) }
@@ -275,12 +279,23 @@ private fun RwTvAppShell(
         }
     }
 
-    fun focusSidebarCurrent() {
+    fun focusSidebarCurrent(fromRequester: FocusRequester? = null) {
+        sidebarReturnRequester = fromRequester
         runCatching { sidebarRequesters[currentTab]?.requestFocus() }
     }
 
-    fun focusCurrentContent() {
-        contentFocusSignal++
+    fun focusCurrentContent(clearReturnAnchor: Boolean = true) {
+        if (clearReturnAnchor) {
+            sidebarReturnRequester = null
+            contentFocusSignal++
+        } else {
+            val anchor = sidebarReturnRequester
+            sidebarReturnRequester = null
+            val restored = anchor != null && runCatching { anchor.requestFocus() }.isSuccess
+            if (!restored) {
+                contentFocusSignal++
+            }
+        }
     }
 
     suspend fun performConnectAndSync(candidate: AppSettings, switchHomeOnSuccess: Boolean = false) {
@@ -471,11 +486,11 @@ private fun RwTvAppShell(
         when {
             detailItem != null -> {
                 detailItem = null
-                focusCurrentContent()
+                detailCloseSignal++
             }
             currentTab != TvNavTab.MOVIES -> {
                 currentTab = TvNavTab.MOVIES
-                focusCurrentContent()
+                focusCurrentContent(clearReturnAnchor = true)
             }
             else -> when (exitTracker.onBackPressed(SystemClock.elapsedRealtime())) {
                 DoubleBackExitTracker.Result.SHOW_PROMPT -> {
@@ -495,9 +510,196 @@ private fun RwTvAppShell(
             .fillMaxSize()
             .background(RwTvColors.Background),
     ) {
-        if (detailItem != null) {
-            // 全屏二级详情页（无侧边栏、无虚拟返回按钮）
-            val activeDetail = detailItem!!
+        // 底层主界面常驻，左侧固定预留收起宽度 68.dp（侧边栏改为悬浮展开，绝不推挤右侧坐标）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = SIDEBAR_COLLAPSED_WIDTH)
+                .focusProperties { canFocus = (detailItem == null) },
+        ) {
+            when (currentTab) {
+                TvNavTab.MOVIES -> HomeMoviesScreen(
+                    catalog = catalog,
+                    imageLoader = imageLoader,
+                    authToken = savedSettings.catalogToken.ifBlank { savedSettings.token }.ifBlank { null },
+                    isSyncing = busy,
+                    focusSignal = contentFocusSignal,
+                    detailCloseSignal = detailCloseSignal,
+                    onExitLeft = { req -> focusSidebarCurrent(req) },
+                        onQuickPlay = { item ->
+                            if (item.isMovie && !item.filePath.isNullOrBlank()) {
+                                playVideoFile(item.title, "", item.filePath, item.sizeBytes)
+                            } else {
+                                val pl = CatalogViewHelpers.buildEpisodePlaylist(item)
+                                val slot = pl.current
+                                if (slot != null) {
+                                    val plJson = JSONArray().apply {
+                                        pl.slots.forEach { s ->
+                                            put(
+                                                JSONObject().apply {
+                                                    put("title", s.title)
+                                                    put("subtitle", s.subtitle)
+                                                    put("filePath", s.filePath)
+                                                    put("sizeBytes", s.sizeBytes)
+                                                },
+                                            )
+                                        }
+                                    }.toString()
+                                    playVideoFile(
+                                        title = slot.title,
+                                        subtitle = slot.subtitle,
+                                        filePath = slot.filePath,
+                                        sizeBytes = slot.sizeBytes,
+                                        playlistJson = plJson,
+                                        playlistIndex = pl.startIndex,
+                                    )
+                                } else {
+                                    detailItem = item
+                                }
+                            }
+                        },
+                        onOpenDetail = { item ->
+                            detailItem = item
+                        },
+                        onGoSettings = {
+                            currentTab = TvNavTab.SETTINGS
+                            focusCurrentContent()
+                        },
+                        onRefresh = {
+                            scope.launch { performConnectAndSync(savedSettings) }
+                        },
+                    )
+
+                    TvNavTab.MUSIC -> MusicScreen(
+                        musicRootPath = savedSettings.musicRootPath,
+                        tracks = musicTracks,
+                        audioState = audioState,
+                        currentTrackIndex = activeMusicIndex,
+                        busy = busy,
+                        focusSignal = contentFocusSignal,
+                        onExitLeft = { req -> focusSidebarCurrent(req) },
+                        onPlayTrackAt = { idx -> playMusicAt(idx) },
+                        onTogglePlayPause = { AudioBridge.togglePlayPause() },
+                        onPrevTrack = {
+                            if (musicTracks.isNotEmpty()) {
+                                val next = if (activeMusicIndex > 0) activeMusicIndex - 1 else musicTracks.lastIndex
+                                playMusicAt(next)
+                            }
+                        },
+                        onNextTrack = {
+                            if (musicTracks.isNotEmpty()) {
+                                val next = if (activeMusicIndex in 0 until musicTracks.lastIndex) activeMusicIndex + 1 else 0
+                                playMusicAt(next)
+                            }
+                        },
+                        onStop = { AudioBridge.stop() },
+                        onRefresh = {
+                            scope.launch { performConnectAndSync(savedSettings) }
+                        },
+                    )
+
+                    TvNavTab.SETTINGS -> SettingsScreen(
+                        savedSettings = savedSettings,
+                        catalogItemCount = catalog.items.size,
+                        proxyRunning = proxyState.running,
+                        proxyPort = proxyState.port,
+                        statusMessage = connectStatusMsg,
+                        statusOk = connectStatusOk,
+                        busy = busy,
+                        focusSignal = contentFocusSignal,
+                        onExitLeft = { focusSidebarCurrent() },
+                        onSaveOnly = { draft ->
+                            if (!AppSettings.isValidServerUrl(draft.baseUrl)) {
+                                connectStatusOk = false
+                                connectStatusMsg = "请输入完整的服务器地址"
+                                return@SettingsScreen
+                            }
+                            settingsRepository.save(draft).onSuccess {
+                                savedSettings = it
+                                connectStatusOk = true
+                                connectStatusMsg = "配置已加密保存"
+                                displayHint("配置已保存")
+                            }.onFailure { err ->
+                                connectStatusOk = false
+                                connectStatusMsg = "保存失败：${err.message.orEmpty()}"
+                            }
+                        },
+                        onSaveAndTest = { draft ->
+                            scope.launch { performConnectAndSync(draft, switchHomeOnSuccess = true) }
+                        },
+                        onClearSettings = {
+                            settingsRepository.clear()
+                            savedSettings = AppSettings()
+                            catalog = RwCatalog()
+                            musicTracks = emptyList()
+                            activeMusicIndex = -1
+                            detailItem = null
+                            connectStatusOk = null
+                            connectStatusMsg = "已清空本地配置"
+                            displayHint("已清空配置")
+                        },
+                    )
+
+                    TvNavTab.DIAGNOSTICS -> DiagnosticsScreen(
+                        probeData = probeData,
+                        memoryTier = memoryTier,
+                        proxyState = proxyState,
+                        audioState = audioState,
+                        playerState = playerState,
+                        focusSignal = contentFocusSignal,
+                        onExitLeft = { focusSidebarCurrent() },
+                        onLaunchDirectPlayer = { url, subUrl ->
+                            val subJson = if (subUrl.isNotBlank()) {
+                                JSONArray().put(
+                                    JSONObject().apply {
+                                        put("url", subUrl.trim())
+                                        put("mimeType", CatalogRepository.subtitleMimeType(subUrl))
+                                        put("language", "zh")
+                                        put("label", "外挂字幕")
+                                    },
+                                ).toString()
+                            } else {
+                                ""
+                            }
+                            onLaunchPlayer(
+                                url,
+                                "直链诊断",
+                                "",
+                                url,
+                                subJson,
+                                savedSettings.afrMode,
+                                savedSettings.hdrMode,
+                                "",
+                                0,
+                            )
+                        },
+                        onLaunchExternal = { url ->
+                            val ok = onLaunchExternal(url, "RwPlayer 诊断", url.substringAfterLast('/'))
+                            if (!ok) {
+                                displayHint("未检测到外部播放器，可安装 VLC / Nova / MX / JustPlayer / Kodi", 3_200L)
+                            }
+                        },
+                    )
+            }
+        }
+
+        // 悬浮左侧暗黑影院侧边栏（展开时浮在内容之上，坐标零抖动、右键 100% 确定性交接）
+        RwTvSidebar(
+            currentTab = currentTab,
+            tabFocusRequesters = sidebarRequesters,
+            onSelectTab = { tab ->
+                val changed = tab != currentTab
+                currentTab = tab
+                focusCurrentContent(clearReturnAnchor = changed)
+            },
+            onExitRight = { focusCurrentContent(clearReturnAnchor = false) },
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .focusProperties { canFocus = (detailItem == null) },
+        )
+
+        // 全屏二级详情页覆层（关闭时底层原位保留，焦点即时归还）
+        detailItem?.let { activeDetail ->
             MediaDetailScreen(
                 item = activeDetail,
                 catalog = catalog,
@@ -535,186 +737,6 @@ private fun RwTvAppShell(
                     openExternalForItem(show, season, ep)
                 },
             )
-        } else {
-            Row(modifier = Modifier.fillMaxSize()) {
-                RwTvSidebar(
-                    currentTab = currentTab,
-                    tabFocusRequesters = sidebarRequesters,
-                    onSelectTab = { tab ->
-                        currentTab = tab
-                        focusCurrentContent()
-                    },
-                    onExitRight = { focusCurrentContent() },
-                )
-
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (currentTab) {
-                        TvNavTab.MOVIES -> HomeMoviesScreen(
-                            catalog = catalog,
-                            imageLoader = imageLoader,
-                            authToken = savedSettings.catalogToken.ifBlank { savedSettings.token }.ifBlank { null },
-                            isSyncing = busy,
-                            restorePosterKey = lastPosterKey,
-                            focusSignal = contentFocusSignal,
-                            onExitLeft = { focusSidebarCurrent() },
-                            onQuickPlay = { item ->
-                                if (item.isMovie && !item.filePath.isNullOrBlank()) {
-                                    playVideoFile(item.title, "", item.filePath, item.sizeBytes)
-                                } else {
-                                    val pl = CatalogViewHelpers.buildEpisodePlaylist(item)
-                                    val slot = pl.current
-                                    if (slot != null) {
-                                        val plJson = JSONArray().apply {
-                                            pl.slots.forEach { s ->
-                                                put(
-                                                    JSONObject().apply {
-                                                        put("title", s.title)
-                                                        put("subtitle", s.subtitle)
-                                                        put("filePath", s.filePath)
-                                                        put("sizeBytes", s.sizeBytes)
-                                                    },
-                                                )
-                                            }
-                                        }.toString()
-                                        playVideoFile(
-                                            title = slot.title,
-                                            subtitle = slot.subtitle,
-                                            filePath = slot.filePath,
-                                            sizeBytes = slot.sizeBytes,
-                                            playlistJson = plJson,
-                                            playlistIndex = pl.startIndex,
-                                        )
-                                    } else {
-                                        detailItem = item
-                                    }
-                                }
-                            },
-                            onOpenDetail = { item, posterKey ->
-                                if (posterKey.isNotBlank()) lastPosterKey = posterKey
-                                detailItem = item
-                            },
-                            onGoSettings = {
-                                currentTab = TvNavTab.SETTINGS
-                                focusCurrentContent()
-                            },
-                            onRefresh = {
-                                scope.launch { performConnectAndSync(savedSettings) }
-                            },
-                        )
-
-                        TvNavTab.MUSIC -> MusicScreen(
-                            musicRootPath = savedSettings.musicRootPath,
-                            tracks = musicTracks,
-                            audioState = audioState,
-                            currentTrackIndex = activeMusicIndex,
-                            busy = busy,
-                            focusSignal = contentFocusSignal,
-                            onExitLeft = { focusSidebarCurrent() },
-                            onPlayTrackAt = { idx -> playMusicAt(idx) },
-                            onTogglePlayPause = { AudioBridge.togglePlayPause() },
-                            onPrevTrack = {
-                                if (musicTracks.isNotEmpty()) {
-                                    val next = if (activeMusicIndex > 0) activeMusicIndex - 1 else musicTracks.lastIndex
-                                    playMusicAt(next)
-                                }
-                            },
-                            onNextTrack = {
-                                if (musicTracks.isNotEmpty()) {
-                                    val next = if (activeMusicIndex in 0 until musicTracks.lastIndex) activeMusicIndex + 1 else 0
-                                    playMusicAt(next)
-                                }
-                            },
-                            onStop = { AudioBridge.stop() },
-                            onRefresh = {
-                                scope.launch { performConnectAndSync(savedSettings) }
-                            },
-                        )
-
-                        TvNavTab.SETTINGS -> SettingsScreen(
-                            savedSettings = savedSettings,
-                            catalogItemCount = catalog.items.size,
-                            proxyRunning = proxyState.running,
-                            proxyPort = proxyState.port,
-                            statusMessage = connectStatusMsg,
-                            statusOk = connectStatusOk,
-                            busy = busy,
-                            focusSignal = contentFocusSignal,
-                            onExitLeft = { focusSidebarCurrent() },
-                            onSaveOnly = { draft ->
-                                if (!AppSettings.isValidServerUrl(draft.baseUrl)) {
-                                    connectStatusOk = false
-                                    connectStatusMsg = "请输入完整的服务器地址"
-                                    return@SettingsScreen
-                                }
-                                settingsRepository.save(draft).onSuccess {
-                                    savedSettings = it
-                                    connectStatusOk = true
-                                    connectStatusMsg = "配置已加密保存"
-                                    displayHint("配置已保存")
-                                }.onFailure { err ->
-                                    connectStatusOk = false
-                                    connectStatusMsg = "保存失败：${err.message.orEmpty()}"
-                                }
-                            },
-                            onSaveAndTest = { draft ->
-                                scope.launch { performConnectAndSync(draft, switchHomeOnSuccess = true) }
-                            },
-                            onClearSettings = {
-                                settingsRepository.clear()
-                                savedSettings = AppSettings()
-                                catalog = RwCatalog()
-                                musicTracks = emptyList()
-                                activeMusicIndex = -1
-                                detailItem = null
-                                connectStatusOk = null
-                                connectStatusMsg = "已清空本地配置"
-                                displayHint("已清空配置")
-                            },
-                        )
-
-                        TvNavTab.DIAGNOSTICS -> DiagnosticsScreen(
-                            probeData = probeData,
-                            memoryTier = memoryTier,
-                            proxyState = proxyState,
-                            audioState = audioState,
-                            playerState = playerState,
-                            focusSignal = contentFocusSignal,
-                            onExitLeft = { focusSidebarCurrent() },
-                            onLaunchDirectPlayer = { url, subUrl ->
-                                val subJson = if (subUrl.isNotBlank()) {
-                                    JSONArray().put(
-                                        JSONObject().apply {
-                                            put("url", subUrl.trim())
-                                            put("mimeType", CatalogRepository.subtitleMimeType(subUrl))
-                                            put("language", "zh")
-                                            put("label", "外挂字幕")
-                                        },
-                                    ).toString()
-                                } else {
-                                    ""
-                                }
-                                onLaunchPlayer(
-                                    url,
-                                    "直链诊断",
-                                    "",
-                                    url,
-                                    subJson,
-                                    savedSettings.afrMode,
-                                    savedSettings.hdrMode,
-                                    "",
-                                    0,
-                                )
-                            },
-                            onLaunchExternal = { url ->
-                                val ok = onLaunchExternal(url, "RwPlayer 诊断", url.substringAfterLast('/'))
-                                if (!ok) {
-                                    displayHint("未检测到外部播放器，可安装 VLC / Nova / MX / JustPlayer / Kodi", 3_200L)
-                                }
-                            },
-                        )
-                    }
-                }
-            }
         }
 
         RwFloatingHintPill(
