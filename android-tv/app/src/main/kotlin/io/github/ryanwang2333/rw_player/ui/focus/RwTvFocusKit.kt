@@ -142,18 +142,13 @@ object RwTvPivotBringIntoViewSpec : BringIntoViewSpec {
         containerSize: Float,
     ): Float {
         if (containerSize <= 0f) return 0f
-        val leadingEdgeOfItemRequestingFocus = offset
-        val trailingEdgeOfItemRequestingFocus = offset + size
+        // 元素已完整处于视口内时保持不动，防止冷启动聚焦 Hero 按钮把 Hero 顶圆角滚出视口
+        if (offset >= 0f && (offset + size) <= containerSize) {
+            return 0f
+        }
         val pivot = containerSize * PARENT_PIVOT_FRACTION
         val targetOffset = pivot - size * CHILD_PIVOT_FRACTION
-        return if (leadingEdgeOfItemRequestingFocus >= 0f &&
-            trailingEdgeOfItemRequestingFocus <= containerSize &&
-            kotlin.math.abs(leadingEdgeOfItemRequestingFocus - targetOffset) < 12f
-        ) {
-            0f
-        } else {
-            leadingEdgeOfItemRequestingFocus - targetOffset
-        }
+        return offset - targetOffset
     }
 }
 
@@ -327,17 +322,12 @@ fun RwTvInfoCard(
 
     Box(
         modifier = focusMod
-            .graphicsLayer {
-                val s = if (focused) 1.008f else 1f
-                scaleX = s
-                scaleY = s
-            }
             .clip(shape)
             .background(if (focused) InfoCardFocusedBg else InfoCardBg)
             .border(
                 border = BorderStroke(
                     width = if (focused) 2.dp else 1.dp,
-                    color = if (focused) accentColor else borderColor,
+                    color = if (focused) Color.White else borderColor,
                 ),
                 shape = shape,
             )

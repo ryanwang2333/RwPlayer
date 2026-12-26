@@ -61,6 +61,10 @@ import io.github.ryanwang2333.rw_player.data.GridNavTarget
 import io.github.ryanwang2333.rw_player.data.RwCatalog
 import io.github.ryanwang2333.rw_player.ui.components.RwBadgeTone
 import io.github.ryanwang2333.rw_player.ui.components.RwMetaBadge
+import io.github.ryanwang2333.rw_player.ui.components.RwTvButton
+import io.github.ryanwang2333.rw_player.ui.components.RwTvButtonStyle
+import io.github.ryanwang2333.rw_player.ui.components.RwTvCardSurface
+import io.github.ryanwang2333.rw_player.ui.components.RwTvChip
 import io.github.ryanwang2333.rw_player.ui.focus.ProvideRwTvPivotScroll
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
 import io.github.ryanwang2333.rw_player.ui.image.RwBackdropImage
@@ -437,10 +441,10 @@ fun MediaDetailScreen(
                         ) {
                             seasons.forEachIndexed { idx, season ->
                                 val selected = idx == safeSeasonIdx
-                                Surface(
-                                    onClick = { selectedSeasonIdx = idx },
+                                RwTvChip(
+                                    label = season.displayName,
+                                    selected = selected,
                                     modifier = Modifier
-                                        .height(34.dp)
                                         .let { m -> if (idx == 0) m.focusRequester(firstSeasonFocus) else m }
                                         .focusProperties {
                                             up = playBtnFocus
@@ -451,35 +455,8 @@ fun MediaDetailScreen(
                                             isFirst = idx == 0,
                                             isLast = idx == seasons.lastIndex,
                                         ),
-                                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(RwTvRadii.PILL.dp)),
-                                    colors = ClickableSurfaceDefaults.colors(
-                                        containerColor = if (selected) RwTvColors.InverseSurface else RwTvColors.SurfaceHigh.copy(alpha = 0.6f),
-                                        focusedContainerColor = if (selected) Color.White else RwTvColors.SurfaceHighest,
-                                        contentColor = if (selected) RwTvColors.InverseOnSurface else RwTvColors.OnSurfaceVariant,
-                                        focusedContentColor = if (selected) RwTvColors.CinemaStageBg else Color.White,
-                                    ),
-                                    border = ClickableSurfaceDefaults.border(
-                                        border = Border(
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (selected) Color.Transparent else RwTvColors.RimBorder,
-                                            ),
-                                        ),
-                                        focusedBorder = Border(border = BorderStroke(2.dp, RwTvColors.Primary)),
-                                    ),
-                                ) {
-                                    Box(
-                                        modifier = Modifier.fillMaxHeight().padding(horizontal = 16.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = season.displayName,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
+                                    onClick = { selectedSeasonIdx = idx },
+                                )
                             }
                         }
                     }
@@ -495,10 +472,10 @@ fun MediaDetailScreen(
                         ) {
                             segments.forEachIndexed { idx, seg ->
                                 val selected = idx == safeSegIdx
-                                Surface(
-                                    onClick = { selectedSegmentIdx = idx },
+                                RwTvChip(
+                                    label = seg.label,
+                                    selected = selected,
                                     modifier = Modifier
-                                        .height(30.dp)
                                         .let { m -> if (idx == 0) m.focusRequester(firstSegmentFocus) else m }
                                         .focusProperties {
                                             up = if (seasons.size > 1) firstSeasonFocus else playBtnFocus
@@ -508,35 +485,8 @@ fun MediaDetailScreen(
                                             isFirst = idx == 0,
                                             isLast = idx == segments.lastIndex,
                                         ),
-                                    shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(RwTvRadii.PILL.dp)),
-                                    colors = ClickableSurfaceDefaults.colors(
-                                        containerColor = if (selected) RwTvColors.Primary.copy(alpha = 0.18f) else RwTvColors.SurfaceLow,
-                                        focusedContainerColor = RwTvColors.SurfaceHigh,
-                                        contentColor = if (selected) RwTvColors.Primary else RwTvColors.OnSurfaceVariant,
-                                        focusedContentColor = Color.White,
-                                    ),
-                                    border = ClickableSurfaceDefaults.border(
-                                        border = Border(
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (selected) RwTvColors.Primary.copy(alpha = 0.55f) else RwTvColors.RimBorder,
-                                            ),
-                                        ),
-                                        focusedBorder = Border(border = BorderStroke(2.dp, RwTvColors.CardFocusedBorder)),
-                                    ),
-                                ) {
-                                    Box(
-                                        modifier = Modifier.fillMaxHeight().padding(horizontal = 12.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = seg.label,
-                                            fontSize = 12.sp,
-                                            style = tabularTextStyle(if (selected) FontWeight.SemiBold else FontWeight.Medium),
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
+                                    onClick = { selectedSegmentIdx = idx },
+                                )
                             }
                         }
                     }
@@ -611,7 +561,6 @@ fun MediaDetailScreen(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun DetailPrimaryButton(
     label: String,
@@ -619,40 +568,17 @@ private fun DetailPrimaryButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Button(
+    RwTvButton(
+        label = label,
         onClick = onClick,
         modifier = modifier,
-        shape = ButtonDefaults.shape(shape = RoundedCornerShape(RwTvRadii.PILL.dp)),
-        colors = ButtonDefaults.colors(
-            containerColor = if (primary) Color.White else Color(0x661A1E2D),
-            contentColor = if (primary) RwTvColors.CinemaStageBg else Color.White,
-            focusedContainerColor = if (primary) RwTvColors.Primary else RwTvColors.OnSurface,
-            focusedContentColor = RwTvColors.CinemaStageBg,
-        ),
-        border = ButtonDefaults.border(
-            border = Border(
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (primary) Color.Transparent else Color(0x47FFFFFF),
-                ),
-            ),
-            focusedBorder = Border(border = BorderStroke(2.dp, Color.White)),
-        ),
-        scale = ButtonDefaults.scale(focusedScale = 1.04f),
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
+        style = if (primary) RwTvButtonStyle.PRIMARY else RwTvButtonStyle.SECONDARY,
+    )
 }
 
 /**
- * 1:1 复刻桌面端 `_EpisodeGridTile` 紧凑数字方格。
+ * 1:1 复刻桌面端 `_EpisodeGridTile` 紧凑数字方格（复用全站唯一 `RwTvCardSurface`）。
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun EpisodeGridTile(
     displayNumber: Int,
@@ -660,28 +586,19 @@ private fun EpisodeGridTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Surface(
+    RwTvCardSurface(
         onClick = onClick,
+        shape = RoundedCornerShape(RwTvRadii.BASE.dp),
+        containerColor = RwTvColors.SurfaceHigh.copy(alpha = 0.56f),
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(RwTvRadii.BASE.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = RwTvColors.SurfaceHigh.copy(alpha = 0.56f),
-            focusedContainerColor = RwTvColors.SurfaceHighest,
-            contentColor = RwTvColors.OnSurface,
-            focusedContentColor = RwTvColors.Primary,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(border = BorderStroke(1.dp, RwTvColors.RimBorder)),
-            focusedBorder = Border(border = BorderStroke(2.dp, RwTvColors.Primary)),
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Text(
                 text = displayNumber.toString(),
                 fontSize = 14.sp,
+                color = RwTvColors.OnSurface,
                 style = tabularTextStyle(FontWeight.Medium),
                 maxLines = 1,
                 modifier = Modifier.align(Alignment.Center),

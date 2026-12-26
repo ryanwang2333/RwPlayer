@@ -47,6 +47,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import io.github.ryanwang2333.rw_player.ui.components.RwTvListRowSurface
 import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 import io.github.ryanwang2333.rw_player.ui.theme.RwTvRadii
 import kotlin.math.cos
@@ -197,7 +198,6 @@ fun RwTvSidebar(
     )
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun SidebarNavItem(
     label: String,
@@ -209,8 +209,10 @@ private fun SidebarNavItem(
     onExitRight: () -> Unit,
     onClick: () -> Unit,
 ) {
-    Surface(
+    RwTvListRowSurface(
         onClick = onClick,
+        selected = selected,
+        shape = RoundedCornerShape(RwTvRadii.MD.dp),
         modifier = Modifier
             .fillMaxWidth()
             .height(38.dp)
@@ -228,25 +230,8 @@ private fun SidebarNavItem(
                     false
                 }
             },
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(RwTvRadii.MD.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) RwTvColors.SurfaceHigh else Color.Transparent,
-            focusedContainerColor = if (selected) RwTvColors.SurfaceHighest else RwTvColors.SurfaceHigh.copy(alpha = 0.85f),
-            contentColor = if (selected) RwTvColors.OnSurface else RwTvColors.OnSurfaceVariant,
-            focusedContentColor = Color.White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) RwTvColors.RimBorder else Color.Transparent,
-                ),
-            ),
-            focusedBorder = Border(border = BorderStroke(1.5.dp, RwTvColors.Primary.copy(alpha = 0.90f))),
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
     ) {
-        val tint = LocalContentColor.current
+        val tint = if (selected) Color.White else RwTvColors.OnSurfaceVariant
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -255,9 +240,10 @@ private fun SidebarNavItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            icon(if (selected) RwTvColors.Primary else tint)
+            icon(tint)
             Text(
                 text = label,
+                color = tint,
                 fontSize = 13.5.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,

@@ -220,8 +220,11 @@ fun RwTvTextField(
             fontWeight = FontWeight.Medium,
         )
 
-        Surface(
+        RwTvListRowSurface(
             onClick = { openDialog() },
+            selected = true,
+            selectedContainerColor = DefaultFieldBg,
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(outerFocusRequester)
@@ -239,18 +242,6 @@ fun RwTvTextField(
                         false
                     }
                 },
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = DefaultFieldBg,
-                focusedContainerColor = DefaultFieldFocusedBg,
-                contentColor = DefaultTextPrimary,
-                focusedContentColor = Color.White,
-            ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(border = BorderStroke(1.dp, DefaultFieldBorder)),
-                focusedBorder = Border(border = BorderStroke(2.dp, focusAccent)),
-            ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.008f),
         ) {
             Box(
                 modifier = Modifier
@@ -497,7 +488,6 @@ private fun TvNativeEditDialog(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun RwTvActionButton(
     label: String,
@@ -507,36 +497,18 @@ fun RwTvActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier,
-        shape = ButtonDefaults.shape(shape = RoundedCornerShape(999.dp)),
-        colors = ButtonDefaults.colors(
-            containerColor = if (selected) accent.copy(alpha = 0.22f) else RwTvColors.SurfaceHigh,
-            contentColor = if (selected) Color.White else DefaultTextPrimary,
-            focusedContainerColor = accent,
-            focusedContentColor = RwTvColors.SurfaceLowest,
-        ),
-        border = ButtonDefaults.border(
-            border = Border(
-                border = BorderStroke(
-                    width = if (selected) 1.5.dp else 1.dp,
-                    color = if (selected) accent else RwTvColors.RimBorderStrong,
-                ),
-            ),
-            focusedBorder = Border(border = BorderStroke(2.dp, Color.White)),
-        ),
-        scale = ButtonDefaults.scale(focusedScale = 1.04f),
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    val style = when {
+        selected || accent == DefaultConfirmAccent -> RwTvButtonStyle.PRIMARY
+        accent == RwTvColors.ErrorStrong -> RwTvButtonStyle.DESTRUCTIVE
+        else -> RwTvButtonStyle.SECONDARY
     }
+    RwTvButton(
+        label = label,
+        onClick = onClick,
+        modifier = modifier,
+        style = style,
+        enabled = enabled,
+    )
 }
 
 @Composable

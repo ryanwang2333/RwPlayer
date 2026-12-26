@@ -55,6 +55,9 @@ import io.github.ryanwang2333.rw_player.data.CatalogViewHelpers
 import io.github.ryanwang2333.rw_player.data.MusicTrack
 import io.github.ryanwang2333.rw_player.ui.components.RwBadgeTone
 import io.github.ryanwang2333.rw_player.ui.components.RwMetaBadge
+import io.github.ryanwang2333.rw_player.ui.components.RwTvButton
+import io.github.ryanwang2333.rw_player.ui.components.RwTvButtonStyle
+import io.github.ryanwang2333.rw_player.ui.components.RwTvListRowSurface
 import io.github.ryanwang2333.rw_player.ui.focus.ProvideRwTvPivotScroll
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
 import io.github.ryanwang2333.rw_player.ui.player.formatPlayerTime
@@ -298,8 +301,11 @@ fun MusicScreen(
                             else -> null
                         }
 
-                        Surface(
+                        RwTvListRowSurface(
                             onClick = { onPlayTrackAt(idx) },
+                            selected = isCurrent,
+                            selectedContainerColor = RwTvColors.SurfaceHigh,
+                            shape = RoundedCornerShape(RwTvRadii.MD.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
@@ -322,17 +328,6 @@ fun MusicScreen(
                                         false
                                     }
                                 },
-                            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(RwTvRadii.MD.dp)),
-                            colors = ClickableSurfaceDefaults.colors(
-                                containerColor = if (isCurrent) RwTvColors.Primary.copy(alpha = 0.15f) else Color.Transparent,
-                                focusedContainerColor = if (isCurrent) RwTvColors.Primary.copy(alpha = 0.24f) else RwTvColors.HoverFill,
-                                contentColor = if (isCurrent) RwTvColors.Primary else RwTvColors.OnSurface,
-                                focusedContentColor = Color.White,
-                            ),
-                            border = ClickableSurfaceDefaults.border(
-                                border = Border(border = BorderStroke(1.dp, Color.Transparent)),
-                                focusedBorder = Border(border = BorderStroke(1.5.dp, RwTvColors.Primary)),
-                            ),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -444,7 +439,6 @@ fun MusicScreen(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun MusicControlPill(
     label: String,
@@ -452,39 +446,10 @@ private fun MusicControlPill(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Surface(
+    RwTvButton(
+        label = label,
         onClick = onClick,
-        modifier = modifier.height(34.dp),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(RwTvRadii.PILL.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (primary) Color.White else RwTvColors.SurfaceHigh.copy(alpha = 0.72f),
-            focusedContainerColor = if (primary) RwTvColors.Primary else RwTvColors.SurfaceHighest,
-            contentColor = if (primary) RwTvColors.CinemaStageBg else RwTvColors.OnSurface,
-            focusedContentColor = if (primary) RwTvColors.CinemaStageBg else Color.White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (primary) Color.Transparent else RwTvColors.RimBorder,
-                ),
-            ),
-            focusedBorder = Border(border = BorderStroke(2.dp, RwTvColors.Primary)),
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .padding(horizontal = 16.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                fontSize = 13.sp,
-                fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-            )
-        }
-    }
+        modifier = modifier,
+        style = if (primary) RwTvButtonStyle.PRIMARY else RwTvButtonStyle.SECONDARY,
+    )
 }

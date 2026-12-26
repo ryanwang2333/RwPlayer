@@ -64,6 +64,10 @@ import io.github.ryanwang2333.rw_player.data.GridNavTarget
 import io.github.ryanwang2333.rw_player.data.RwCatalog
 import io.github.ryanwang2333.rw_player.ui.components.RwBadgeTone
 import io.github.ryanwang2333.rw_player.ui.components.RwMetaBadge
+import io.github.ryanwang2333.rw_player.ui.components.RwTvButton
+import io.github.ryanwang2333.rw_player.ui.components.RwTvButtonStyle
+import io.github.ryanwang2333.rw_player.ui.components.RwTvCardSurface
+import io.github.ryanwang2333.rw_player.ui.components.RwTvChip
 import io.github.ryanwang2333.rw_player.ui.focus.ProvideRwTvPivotScroll
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
 import io.github.ryanwang2333.rw_player.ui.image.RwBackdropImage
@@ -319,8 +323,8 @@ fun HomeMoviesScreen(
                 .fillMaxSize()
                 .background(RwTvColors.Background)
                 .verticalScroll(verticalScrollState)
-                .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 1. 顶部圆角 20.dp 桌面端同款右图左文融合 Hero 聚光灯
             activeHero?.let { hero ->
@@ -398,7 +402,7 @@ fun HomeMoviesScreen(
                                         regionOptions.isNotEmpty() -> regionFocusMap[regionOptions.first()]
                                         else -> null
                                     }
-                                    DesktopFilterPill(
+                                    RwTvChip(
                                         label = g,
                                         selected = selectedGenre == g,
                                         modifier = Modifier
@@ -440,13 +444,9 @@ fun HomeMoviesScreen(
                         }
 
                         if (regionOptions.isNotEmpty()) {
+                            // 地区筛选与类型筛选统一使用同一个 RwTvChip 原语（去除套壳 segmented control 的异类样式）
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(RwTvRadii.PILL.dp))
-                                    .background(RwTvColors.SurfaceHigh.copy(alpha = 0.55f))
-                                    .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(RwTvRadii.PILL.dp))
-                                    .padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 regionOptions.forEachIndexed { idx, r ->
@@ -459,10 +459,9 @@ fun HomeMoviesScreen(
                                         else -> null
                                     }
                                     val nextReq = if (!isLastRegion) regionFocusMap[regionOptions[idx + 1]] else null
-                                    DesktopFilterPill(
+                                    RwTvChip(
                                         label = r,
                                         selected = selectedRegion == r,
-                                        compact = true,
                                         modifier = Modifier
                                             .focusRequester(req)
                                             .focusProperties {
@@ -611,9 +610,9 @@ fun HomeMoviesScreen(
                         .padding(top = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    DesktopFilterPill(
+                    RwTvButton(
                         label = "加载更多（剩余 ${pagedSlice.remainingCount} 部）",
-                        selected = false,
+                        style = RwTvButtonStyle.SECONDARY,
                         modifier = Modifier
                             .focusRequester(loadMoreFocus)
                             .onPreviewKeyEvent { ev ->
@@ -671,7 +670,7 @@ private fun DesktopStyleHeroBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(254.dp)
+            .height(210.dp)
             .clip(shape)
             .background(RwTvColors.CinemaStageBg)
             .border(1.dp, RwTvColors.RimBorder, shape),
@@ -800,7 +799,6 @@ private fun DesktopStyleHeroBanner(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun HeroActionButton(
     label: String,
@@ -808,87 +806,14 @@ private fun HeroActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Button(
+    RwTvButton(
+        label = label,
         onClick = onClick,
         modifier = modifier,
-        shape = ButtonDefaults.shape(shape = RoundedCornerShape(RwTvRadii.PILL.dp)),
-        colors = ButtonDefaults.colors(
-            containerColor = if (primary) Color.White else Color(0x661A1E2D),
-            contentColor = if (primary) RwTvColors.CinemaStageBg else Color.White,
-            focusedContainerColor = if (primary) RwTvColors.Primary else RwTvColors.OnSurface,
-            focusedContentColor = RwTvColors.CinemaStageBg,
-        ),
-        border = ButtonDefaults.border(
-            border = Border(
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (primary) Color.Transparent else Color(0x47FFFFFF),
-                ),
-            ),
-            focusedBorder = Border(border = BorderStroke(2.dp, Color.White)),
-        ),
-        scale = ButtonDefaults.scale(focusedScale = 1.04f),
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-    }
+        style = if (primary) RwTvButtonStyle.PRIMARY else RwTvButtonStyle.SECONDARY,
+    )
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun DesktopFilterPill(
-    label: String,
-    selected: Boolean,
-    compact: Boolean = false,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.height(if (compact) 26.dp else 30.dp),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(RwTvRadii.PILL.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = when {
-                selected -> RwTvColors.InverseSurface
-                compact -> Color.Transparent
-                else -> RwTvColors.SurfaceHigh.copy(alpha = 0.60f)
-            },
-            focusedContainerColor = if (selected) Color.White else RwTvColors.SurfaceHighest,
-            contentColor = if (selected) RwTvColors.InverseOnSurface else RwTvColors.OnSurfaceVariant,
-            focusedContentColor = if (selected) RwTvColors.CinemaStageBg else Color.White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected || compact) Color.Transparent else RwTvColors.RimBorder,
-                ),
-            ),
-            focusedBorder = Border(border = BorderStroke(1.5.dp, RwTvColors.Primary)),
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .padding(horizontal = if (compact) 11.dp else 14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun DesktopPosterCard(
     item: CatalogItem,
@@ -915,24 +840,16 @@ private fun DesktopPosterCard(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Surface(
+        RwTvCardSurface(
             onClick = onClick,
+            shape = RoundedCornerShape(RwTvRadii.LG.dp),
+            containerColor = RwTvColors.SurfaceLow,
             modifier = modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .onFocusChanged { focused = it.isFocused },
-            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(RwTvRadii.LG.dp)),
-            colors = ClickableSurfaceDefaults.colors(
-                containerColor = RwTvColors.SurfaceLow,
-                focusedContainerColor = RwTvColors.SurfaceHigh,
-            ),
-            border = ClickableSurfaceDefaults.border(
-                border = Border(border = BorderStroke(1.dp, RwTvColors.RimBorder)),
-                focusedBorder = Border(border = BorderStroke(2.dp, RwTvColors.CardFocusedBorder)),
-            ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.045f),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 RwPosterImage(
@@ -986,7 +903,7 @@ private fun DesktopPosterCard(
         ) {
             Text(
                 text = item.title,
-                color = if (focused) RwTvColors.Primary else RwTvColors.OnSurface,
+                color = if (focused) Color.White else RwTvColors.OnSurface,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
