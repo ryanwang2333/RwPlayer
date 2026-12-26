@@ -160,19 +160,28 @@ object CoreProxyNative {
     }
 
     fun stop(context: Context? = null, stopKeepAlive: Boolean = false) {
+        var stopError: String? = null
         if (libLoaded) {
             runCatching { nativeStop() }
-                .onFailure { err -> Log.w(TAG, "nativeStop failed: ${err.message}") }
+                .onFailure { err ->
+                    val detail = "${err.javaClass.simpleName}: ${err.message.orEmpty()}"
+                    stopError = detail
+                    Log.e(TAG, "nativeStop failed: $detail", err)
+                }
         }
         if (stopKeepAlive && context != null) {
-            ProxyKeepAliveService.stop(context)
+            runCatching { ProxyKeepAliveService.stop(context) }
+                .onFailure { err ->
+                    Log.w(TAG, "ProxyKeepAliveService.stop failed: ${err.message}")
+                }
         }
         _state.value = _state.value.copy(
             running = false,
             port = 0,
             token = "",
+            loadError = stopError ?: _state.value.loadError,
             lastHealthOk = null,
-            lastMessage = "已停止",
+            lastMessage = if (stopError != null) "停止异常: $stopError" else "已停止",
         )
     }
 
@@ -282,7 +291,24 @@ object CoreProxyNative {
     fun resetNetwork() {
         if (!libLoaded) return
         runCatching { nativeResetNetwork() }
-            .onFailure { err -> Log.w(TAG, "nativeResetNetwork failed: ${err.message}") }
+            .onFailure { err ->
+                val detail = "${err.javaClass.simpleName}: ${err.message.orEmpty()}"
+                Log.e(TAG, "nativeResetNetwork failed: $detail", err)
+                _state.value = _state.value.copy(
+                    loadError = detail,
+                    lastMessage = "重建连接池异常: $detail",
+                )
+            }
+    }
+
+    fun reportFailure(action: String, error: Throwable) {
+        val detail = "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+        Log.e(TAG, "$action failed: $detail", error)
+        _state.value = _state.value.copy(
+            loadError = detail,
+            lastHealthOk = false,
+            lastMessage = "$action 异常: $detail",
+        )
     }
 
     @JvmStatic
