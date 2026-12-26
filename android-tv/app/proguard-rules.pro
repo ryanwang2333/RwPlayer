@@ -14,12 +14,10 @@
 -keep class androidx.media3.decoder.DecoderOutputBuffer { *; }
 
 # ==================== ass-media & ass-kt (libass-android) ====================
-# 包含全部类、成员、构造器、Companion 对象、native 方法及 JNI 回调
 -keep class io.github.peerless2012.ass.** { *; }
 -keepclassmembers class io.github.peerless2012.ass.** { *; }
 
 # ==================== Media3 反射加载类与 AssMatroskaExtractor 钩子 ====================
-# AssMatroskaExtractor.<clinit> 反射读取 MatroskaExtractor.extractorOutput 与 subtitleSample
 -keep class androidx.media3.extractor.mkv.MatroskaExtractor { *; }
 -keep class androidx.media3.extractor.mkv.MatroskaExtractor$Track { *; }
 -keep class androidx.media3.extractor.DefaultExtractorsFactory { *; }
@@ -32,7 +30,35 @@
     public <init>(...);
 }
 
+# ==================== kotlinx.serialization ====================
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class io.github.ryanwang2333.rw_player.data.**$$serializer { *; }
+-keepclassmembers class io.github.ryanwang2333.rw_player.data.** {
+    *** Companion;
+}
+-keepclasseswithmembers class io.github.ryanwang2333.rw_player.data.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# ==================== OkHttp3 / Okio ====================
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-keep class okhttp3.** { *; }
+-keep interface okhttp3.** { *; }
+
 # ==================== RwPlayer 原生模块 & 跨边界数据类 ====================
+-keep class io.github.ryanwang2333.rw_player.data.** { *; }
 -keep class io.github.ryanwang2333.rw_player.player.** { *; }
 -keep class io.github.ryanwang2333.rw_player.audio.** { *; }
 -keep class io.github.ryanwang2333.rw_player.device.** { *; }
