@@ -4,12 +4,14 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.SurfaceView
@@ -18,7 +20,11 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -65,13 +71,31 @@ class PlayerActivity : Activity() {
 
         @Suppress("DEPRECATION")
         fun readLongExtraSafely(intent: Intent?, key: String, defaultValue: Long = 0L): Long {
-            val raw = intent?.extras?.get(key) ?: return defaultValue
+            val raw = runCatching { intent?.extras?.get(key) }.getOrNull() ?: return defaultValue
             return when (raw) {
                 is Number -> raw.toLong()
                 is String -> raw.trim().toLongOrNull() ?: defaultValue
                 else -> defaultValue
             }.coerceAtLeast(0L)
         }
+
+        @Suppress("DEPRECATION")
+        fun readStringExtraSafely(intent: Intent?, key: String, defaultValue: String = ""): String {
+            val raw = runCatching { intent?.extras?.get(key) }.getOrNull() ?: return defaultValue
+            return when (raw) {
+                is String -> raw
+                is CharSequence -> raw.toString()
+                else -> defaultValue
+            }
+        }
+
+        fun resolveTargetBufferBytes(memoryTier: String): Int = when (memoryTier.trim().lowercase()) {
+            "low" -> LOW_MEM_BUFFER_BYTES
+            "high" -> HIGH_MEM_BUFFER_BYTES
+            else -> STD_MEM_BUFFER_BYTES
+        }
+
+        fun resolveBufferMb(memoryTier: String): Int = resolveTargetBufferBytes(memoryTier) / (1024 * 1024)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -126,27 +150,29 @@ class PlayerActivity : Activity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             applyImmersiveFullscreen()
 
-            mediaUrl = intent?.getStringExtra(EXTRA_URL)?.trim().orEmpty()
-            mediaTitle = intent?.getStringExtra(EXTRA_TITLE)?.trim().orEmpty()
-            mediaPath = intent?.getStringExtra(EXTRA_MEDIA_PATH)?.trim().orEmpty()
-            memoryTier = intent?.getStringExtra(EXTRA_MEMORY_TIER)?.trim()?.lowercase().orEmpty()
+            mediaUrl = readStringExtraSafely(intent, EXTRA_URL).trim()
+            mediaTitle = readStringExtraSafely(intent, EXTRA_TITLE).trim()
+            mediaPath = readStringExtraSafely(intent, EXTRA_MEDIA_PATH).trim()
+            val probe = runCatching { TvCapabilityProbe.probe(this) }.getOrDefault(emptyMap())
+            val probedTier = (probe["memoryTier"] as? String)?.trim()?.lowercase().orEmpty()
                 .ifEmpty { "standard" }
-            hdrMode = intent?.getStringExtra(EXTRA_HDR_MODE)?.trim()?.lowercase().orEmpty()
+            memoryTier = readStringExtraSafely(intent, EXTRA_MEMORY_TIER).trim().lowercase()
+                .ifEmpty { probedTier }
+            hdrMode = readStringExtraSafely(intent, EXTRA_HDR_MODE).trim().lowercase()
                 .ifEmpty { "auto" }
-            afrMode = intent?.getStringExtra(EXTRA_AFR_MODE)?.trim()?.lowercase().orEmpty()
+            afrMode = readStringExtraSafely(intent, EXTRA_AFR_MODE).trim().lowercase()
                 .ifEmpty { AfrController.MODE_SEAMLESS }
-            externalSubtitlesJson = intent?.getStringExtra(EXTRA_EXTERNAL_SUBTITLES_JSON).orEmpty()
+            externalSubtitlesJson = readStringExtraSafely(intent, EXTRA_EXTERNAL_SUBTITLES_JSON)
             startPositionMs = readLongExtraSafely(intent, EXTRA_START_POSITION_MS, 0L)
 
             dvP5Supported = runCatching {
-                val probe = TvCapabilityProbe.probe(this)
                 val hdrs = probe["hdrTypes"] as? List<*>
                 probe["dvSupportsP5"] == true && hdrs?.contains("dolby_vision") == true
             }.getOrDefault(false)
 
             val afr = AfrController(this, afrMode)
             afrController = afr
-            val cacheMb = resolveTargetBufferBytes(memoryTier) / (1024 * 1024)
+            val cacheMb = resolveBufferMb(memoryTier)
             val osd = PlayerOsdController(
                 context = this,
                 title = mediaTitle,
@@ -162,7 +188,7 @@ class PlayerActivity : Activity() {
 
             if (mediaUrl.isEmpty()) {
                 PlayerBridge.emitError(mediaPath, "EMPTY_URL", "播放地址为空")
-                osd.showError("播放地址为空")
+                osd.showError("播放地址为空（按返回键退出）")
                 return
             }
 
@@ -174,10 +200,65 @@ class PlayerActivity : Activity() {
                 if (topFrame.isNotEmpty()) " @ $topFrame" else ""
             Log.e(TAG, "PlayerActivity onCreate failed: $detail", t)
             PlayerBridge.emitError(mediaPath, t.javaClass.simpleName, detail)
-            val osd = osdController
-            if (osd != null) {
-                runCatching { osd.showError("播放器启动失败: $detail") }
+            showFatalFallbackUi(detail, t.stackTraceToString())
+        }
+    }
+
+    private fun showFatalFallbackUi(summary: String, stackTrace: String) {
+        runCatching {
+            val container = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.parseColor("#FF0B0E14"))
+                setPadding(48, 40, 48, 40)
             }
+            val title = TextView(this).apply {
+                text = "播放器启动异常（已拦截闪退）"
+                setTextColor(Color.parseColor("#FFF87171"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val desc = TextView(this).apply {
+                text = summary
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setPadding(0, 16, 0, 16)
+            }
+            val closeBtn = Button(this).apply {
+                text = "返回"
+                isFocusable = true
+                setOnClickListener { closeAndFinish("fatal_fallback_close") }
+            }
+            val scroll = ScrollView(this).apply {
+                setPadding(0, 16, 0, 0)
+            }
+            val traceTv = TextView(this).apply {
+                text = stackTrace.take(4000)
+                setTextColor(Color.parseColor("#FF94A3B8"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.MONOSPACE
+            }
+            scroll.addView(traceTv)
+            container.addView(title)
+            container.addView(desc)
+            container.addView(
+                closeBtn,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            container.addView(
+                scroll,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f,
+                ),
+            )
+            setContentView(container)
+            closeBtn.requestFocus()
+        }.onFailure { err ->
+            Log.e(TAG, "showFatalFallbackUi failed", err)
             if (!isFinishing) {
                 finish()
             }
@@ -279,11 +360,8 @@ class PlayerActivity : Activity() {
         setContentView(root)
     }
 
-    private fun resolveTargetBufferBytes(tier: String): Int = when (tier) {
-        "low" -> LOW_MEM_BUFFER_BYTES
-        "high" -> HIGH_MEM_BUFFER_BYTES
-        else -> STD_MEM_BUFFER_BYTES
-    }
+    private fun resolveTargetBufferBytes(tier: String): Int =
+        Companion.resolveTargetBufferBytes(tier)
 
     private fun parseExternalSubtitles(): List<MediaItem.SubtitleConfiguration> {
         if (externalSubtitlesJson.isBlank()) return emptyList()
@@ -331,7 +409,9 @@ class PlayerActivity : Activity() {
         controller.attachPlayer(player)
         controller.loadFallbackFontsAsync(this)
         if (controller.isDegraded) {
+            val reason = controller.lastDegradeReason.orEmpty()
             osdController?.setEventHint("ASS字幕已安全降级为标准模式")
+            PlayerBridge.emitWarning(mediaPath, "ASS 字幕已降级为标准 SubtitleView: $reason")
         }
 
         osdController?.bindPlayer(player)

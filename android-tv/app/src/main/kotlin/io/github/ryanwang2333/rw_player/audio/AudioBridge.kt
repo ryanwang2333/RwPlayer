@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -13,24 +14,79 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import io.flutter.plugin.common.EventChannel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
- * 同进程音频桥接单例：
+ * 同进程纯 Kotlin 音频桥接单例（基于 `StateFlow` / `SharedFlow`）：
+ * - 已完全解耦为纯原生 Kotlin 响应式流；
  * - 通过 Media3 `MediaController` 安全绑定并操控 `RwAudioService`；
- * - 汇总播放状态、进度心跳、音频编码/采样率/位深与错误事件推送至 `EventChannel("rwplayer/audio_events")`。
+ * - 实时暴露播放状态、进度心跳、编码/采样率/位深与错误事件。
  */
 @OptIn(UnstableApi::class)
 object AudioBridge {
+    private const val TAG = "AudioBridge"
     private const val PROGRESS_INTERVAL_MS = 250L
+
+    data class AudioTrackItem(
+        val url: String,
+        val title: String = "",
+        val artist: String = "",
+        val album: String = "",
+        val artworkUrl: String? = null,
+        val clipStartMs: Long = 0L,
+        val clipEndMs: Long? = null,
+        val durationMs: Long? = null,
+    )
+
+    data class AudioStateSnapshot(
+        val state: String = "idle",
+        val isPlaying: Boolean = false,
+        val isBuffering: Boolean = false,
+        val currentIndex: Int = -1,
+        val positionMs: Long = 0L,
+        val durationMs: Long = 0L,
+        val bufferedPositionMs: Long = 0L,
+        val repeatMode: String = "off",
+        val shuffleMode: Boolean = false,
+        val volume: Double = 1.0,
+        val codec: String = "",
+        val sampleRate: Int = 0,
+        val bitrate: Int = 0,
+        val channelCount: Int = 0,
+        val bitDepth: Int = 0,
+        val lastErrorCode: String? = null,
+        val lastErrorMessage: String? = null,
+    )
+
+    data class AudioEvent(
+        val type: String,
+        val snapshot: AudioStateSnapshot? = null,
+        val errorCode: String? = null,
+        val errorMessage: String? = null,
+        val timestampMs: Long = System.currentTimeMillis(),
+    )
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    @Volatile
-    private var appContext: Context? = null
+    private val _state = MutableStateFlow(AudioStateSnapshot())
+    val state: StateFlow<AudioStateSnapshot> = _state.asStateFlow()
+
+    private val _events = MutableSharedFlow<AudioEvent>(
+        replay = 1,
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val events: SharedFlow<AudioEvent> = _events.asSharedFlow()
 
     @Volatile
-    private var eventSink: EventChannel.EventSink? = null
+    private var appContext: Context? = null
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -51,9 +107,6 @@ object AudioBridge {
     @Volatile
     private var lastPcmEncoding: Int = FormatBitDepth.UNKNOWN
 
-    @Volatile
-    private var lastIsPlaying: Boolean = false
-
     private object FormatBitDepth {
         const val UNKNOWN = 0
 
@@ -69,12 +122,10 @@ object AudioBridge {
     private val progressRunnable = object : Runnable {
         override fun run() {
             val ctrl = controller
-            if (ctrl != null && eventSink != null) {
-                if (ctrl.isPlaying) {
-                    emitProgress(ctrl)
-                    mainHandler.postDelayed(this, PROGRESS_INTERVAL_MS)
-                    return
-                }
+            if (ctrl != null && ctrl.isConnected && ctrl.isPlaying) {
+                emitProgress(ctrl)
+                mainHandler.postDelayed(this, PROGRESS_INTERVAL_MS)
+                return
             }
             mainHandler.removeCallbacks(this)
         }
@@ -82,25 +133,6 @@ object AudioBridge {
 
     fun attachContext(context: Context) {
         appContext = context.applicationContext
-    }
-
-    fun attachEventSink(sink: EventChannel.EventSink?) {
-        eventSink = sink
-        mainHandler.post {
-            if (sink != null) {
-                controller?.let {
-                    emitStateFromController(it)
-                    if (lastCodec.isNotEmpty() || lastSampleRate > 0 || lastBitrate > 0) {
-                        emitAudioFormatEvent()
-                    }
-                    if (it.isPlaying) {
-                        startProgressTicker()
-                    }
-                }
-            } else {
-                stopProgressTicker()
-            }
-        }
     }
 
     private fun withController(action: (MediaController) -> Unit) {
@@ -117,67 +149,74 @@ object AudioBridge {
 
     private fun ensureConnecting() {
         if (controllerFuture != null) return
-        val ctx = appContext ?: return
-        val token = SessionToken(ctx, ComponentName(ctx, RwAudioService::class.java))
-        val future = MediaController.Builder(ctx, token).buildAsync()
-        controllerFuture = future
-        future.addListener(
-            {
-                try {
-                    val built = future.get()
-                    controller = built
-                    val queued = ArrayList(pendingActions)
-                    pendingActions.clear()
-                    queued.forEach { it.invoke(built) }
-                } catch (e: Exception) {
-                    pendingActions.clear()
-                    controllerFuture = null
-                    emitError(
-                        code = "CONNECT_FAILED",
-                        message = e.message ?: "无法连接到后台音乐服务",
-                    )
-                }
-            },
-            ContextCompat.getMainExecutor(ctx),
-        )
+        val ctx = appContext ?: run {
+            emitError("NO_CONTEXT", "AudioBridge 尚未绑定 Context")
+            return
+        }
+        runCatching {
+            val token = SessionToken(ctx, ComponentName(ctx, RwAudioService::class.java))
+            val future = MediaController.Builder(ctx, token).buildAsync()
+            controllerFuture = future
+            future.addListener(
+                {
+                    try {
+                        val built = future.get()
+                        controller = built
+                        val queued = ArrayList(pendingActions)
+                        pendingActions.clear()
+                        queued.forEach { it.invoke(built) }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to connect RwAudioService", e)
+                        pendingActions.clear()
+                        controllerFuture = null
+                        emitError(
+                            code = "CONNECT_FAILED",
+                            message = e.message ?: "无法连接到后台音乐服务",
+                        )
+                    }
+                },
+                ContextCompat.getMainExecutor(ctx),
+            )
+        }.onFailure { err ->
+            Log.e(TAG, "ensureConnecting error", err)
+            pendingActions.clear()
+            controllerFuture = null
+            emitError("CONNECT_FAILED", err.message ?: "无法创建 MediaController")
+        }
     }
 
     fun setQueue(
-        rawItems: List<*>,
-        startIndex: Int,
-        startPositionMs: Long,
-        autoPlay: Boolean,
+        rawItems: List<AudioTrackItem>,
+        startIndex: Int = 0,
+        startPositionMs: Long = 0L,
+        autoPlay: Boolean = true,
     ) {
         val items = ArrayList<MediaItem>(rawItems.size)
         for (entry in rawItems) {
-            val map = entry as? Map<*, *> ?: continue
-            val url = (map["url"] as? String)?.trim().orEmpty()
+            val url = entry.url.trim()
             if (url.isEmpty()) continue
-            val title = (map["title"] as? String)?.trim().orEmpty()
-            val artist = (map["artist"] as? String)?.trim().orEmpty()
-            val album = (map["album"] as? String)?.trim().orEmpty()
-            val artworkUrl = (map["artworkUrl"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-            val clipStartMs = (map["clipStartMs"] as? Number)?.toLong() ?: 0L
-            val clipEndMs = (map["clipEndMs"] as? Number)?.toLong()
-            val durationMs = (map["durationMs"] as? Number)?.toLong()
             items.add(
                 RwAudioService.buildMediaItem(
                     url = url,
-                    title = title,
-                    artist = artist,
-                    album = album,
-                    artworkUrl = artworkUrl,
-                    clipStartMs = clipStartMs,
-                    clipEndMs = clipEndMs,
-                    durationMs = durationMs,
+                    title = entry.title.trim(),
+                    artist = entry.artist.trim(),
+                    album = entry.album.trim(),
+                    artworkUrl = entry.artworkUrl?.trim()?.takeIf { it.isNotEmpty() },
+                    clipStartMs = entry.clipStartMs,
+                    clipEndMs = entry.clipEndMs,
+                    durationMs = entry.durationMs,
                 ),
             )
         }
-        if (items.isEmpty()) return
+        if (items.isEmpty()) {
+            emitError("EMPTY_QUEUE", "音频地址为空")
+            return
+        }
 
         val safeStartIndex = startIndex.coerceIn(0, items.lastIndex)
         val safeStartPos = startPositionMs.coerceAtLeast(0L)
         onAudioFormatReset()
+        _state.update { it.copy(lastErrorCode = null, lastErrorMessage = null) }
 
         withController { ctrl ->
             ctrl.setMediaItems(items, safeStartIndex, safeStartPos)
@@ -192,6 +231,15 @@ object AudioBridge {
         }
     }
 
+    fun playSingle(url: String, title: String = "RwPlayer 音频验证") {
+        setQueue(
+            rawItems = listOf(AudioTrackItem(url = url, title = title)),
+            startIndex = 0,
+            startPositionMs = 0L,
+            autoPlay = true,
+        )
+    }
+
     fun play() {
         withController { ctrl ->
             ctrl.play()
@@ -203,6 +251,19 @@ object AudioBridge {
         withController { ctrl ->
             ctrl.pause()
             stopProgressTicker()
+        }
+    }
+
+    fun togglePlayPause() {
+        withController { ctrl ->
+            if (ctrl.isPlaying) {
+                ctrl.pause()
+                stopProgressTicker()
+            } else {
+                ctrl.play()
+                startProgressTicker()
+            }
+            emitStateFromController(ctrl)
         }
     }
 
@@ -282,28 +343,12 @@ object AudioBridge {
         }
     }
 
-    fun getStateSnapshot(): Map<String, Any?> {
+    fun getStateSnapshot(): AudioStateSnapshot {
         val ctrl = controller
         if (ctrl == null || !ctrl.isConnected) {
-            return mapOf(
-                "state" to "idle",
-                "isPlaying" to false,
-                "isBuffering" to false,
-                "currentIndex" to -1,
-                "positionMs" to 0L,
-                "durationMs" to 0L,
-                "bufferedPositionMs" to 0L,
-                "repeatMode" to "off",
-                "shuffleMode" to false,
-                "volume" to 1.0,
-                "codec" to lastCodec,
-                "sampleRate" to lastSampleRate,
-                "bitrate" to lastBitrate,
-                "channelCount" to lastChannelCount,
-                "bitDepth" to FormatBitDepth.fromPcmEncoding(lastPcmEncoding),
-            )
+            return _state.value
         }
-        return buildStateMap(
+        return buildSnapshot(
             playbackState = ctrl.playbackState,
             isPlaying = ctrl.isPlaying,
             currentIndex = ctrl.currentMediaItemIndex,
@@ -323,7 +368,6 @@ object AudioBridge {
             controllerFuture?.let { MediaController.releaseFuture(it) }
             controllerFuture = null
             controller = null
-            eventSink = null
             appContext = null
         }
     }
@@ -348,7 +392,17 @@ object AudioBridge {
         lastBitrate = bitrate
         lastChannelCount = channelCount
         lastPcmEncoding = pcmEncoding
-        emitAudioFormatEvent()
+        val depth = FormatBitDepth.fromPcmEncoding(pcmEncoding)
+        _state.update {
+            it.copy(
+                codec = codec,
+                sampleRate = sampleRate,
+                bitrate = bitrate,
+                channelCount = channelCount,
+                bitDepth = depth,
+            )
+        }
+        _events.tryEmit(AudioEvent(type = "audio_format", snapshot = _state.value))
     }
 
     internal fun onServiceStateSnapshot(
@@ -362,8 +416,7 @@ object AudioBridge {
         shuffleMode: Boolean,
         volume: Double,
     ) {
-        lastIsPlaying = isPlaying
-        val map = buildStateMap(
+        val snap = buildSnapshot(
             playbackState = playbackState,
             isPlaying = isPlaying,
             currentIndex = currentIndex,
@@ -374,8 +427,9 @@ object AudioBridge {
             shuffleMode = shuffleMode,
             volume = volume,
         )
+        _state.value = snap
+        _events.tryEmit(AudioEvent(type = "state", snapshot = snap))
         mainHandler.post {
-            eventSink?.success(map)
             if (isPlaying) {
                 startProgressTicker()
             } else {
@@ -390,9 +444,7 @@ object AudioBridge {
 
     private fun startProgressTicker() {
         mainHandler.removeCallbacks(progressRunnable)
-        if (eventSink != null) {
-            mainHandler.postDelayed(progressRunnable, PROGRESS_INTERVAL_MS)
-        }
+        mainHandler.postDelayed(progressRunnable, PROGRESS_INTERVAL_MS)
     }
 
     private fun stopProgressTicker() {
@@ -415,43 +467,40 @@ object AudioBridge {
 
     private fun emitProgress(ctrl: MediaController) {
         val duration = if (ctrl.duration == C.TIME_UNSET) 0L else ctrl.duration.coerceAtLeast(0L)
-        val payload = mapOf(
-            "type" to "progress",
-            "isPlaying" to ctrl.isPlaying,
-            "currentIndex" to ctrl.currentMediaItemIndex,
-            "positionMs" to ctrl.currentPosition.coerceAtLeast(0L),
-            "durationMs" to duration,
-            "bufferedPositionMs" to ctrl.bufferedPosition.coerceAtLeast(0L),
-        )
-        eventSink?.success(payload)
-    }
-
-    private fun emitAudioFormatEvent() {
-        val payload = mapOf(
-            "type" to "audio_format",
-            "codec" to lastCodec,
-            "sampleRate" to lastSampleRate,
-            "bitrate" to lastBitrate,
-            "channelCount" to lastChannelCount,
-            "bitDepth" to FormatBitDepth.fromPcmEncoding(lastPcmEncoding),
-        )
-        mainHandler.post {
-            eventSink?.success(payload)
+        val pos = ctrl.currentPosition.coerceAtLeast(0L)
+        val buf = ctrl.bufferedPosition.coerceAtLeast(0L)
+        _state.update {
+            it.copy(
+                isPlaying = ctrl.isPlaying,
+                currentIndex = ctrl.currentMediaItemIndex,
+                positionMs = pos,
+                durationMs = duration,
+                bufferedPositionMs = buf,
+            )
         }
+        _events.tryEmit(AudioEvent(type = "progress", snapshot = _state.value))
     }
 
     private fun emitError(code: String, message: String) {
-        val payload = mapOf(
-            "type" to "error",
-            "errorCode" to code,
-            "errorMessage" to message,
-        )
-        mainHandler.post {
-            eventSink?.success(payload)
+        _state.update {
+            it.copy(
+                state = "error",
+                isPlaying = false,
+                lastErrorCode = code,
+                lastErrorMessage = message,
+            )
         }
+        _events.tryEmit(
+            AudioEvent(
+                type = "error",
+                snapshot = _state.value,
+                errorCode = code,
+                errorMessage = message,
+            ),
+        )
     }
 
-    private fun buildStateMap(
+    private fun buildSnapshot(
         playbackState: Int,
         isPlaying: Boolean,
         currentIndex: Int,
@@ -461,7 +510,7 @@ object AudioBridge {
         repeatMode: Int,
         shuffleMode: Boolean,
         volume: Double,
-    ): Map<String, Any?> {
+    ): AudioStateSnapshot {
         val stateName = when (playbackState) {
             Player.STATE_BUFFERING -> "buffering"
             Player.STATE_READY -> "ready"
@@ -474,23 +523,24 @@ object AudioBridge {
             else -> "off"
         }
         val safeDuration = if (durationMs == C.TIME_UNSET) 0L else durationMs.coerceAtLeast(0L)
-        return mapOf(
-            "type" to "state",
-            "state" to stateName,
-            "isPlaying" to isPlaying,
-            "isBuffering" to (playbackState == Player.STATE_BUFFERING),
-            "currentIndex" to currentIndex,
-            "positionMs" to positionMs.coerceAtLeast(0L),
-            "durationMs" to safeDuration,
-            "bufferedPositionMs" to bufferedPositionMs.coerceAtLeast(0L),
-            "repeatMode" to repeatName,
-            "shuffleMode" to shuffleMode,
-            "volume" to volume,
-            "codec" to lastCodec,
-            "sampleRate" to lastSampleRate,
-            "bitrate" to lastBitrate,
-            "channelCount" to lastChannelCount,
-            "bitDepth" to FormatBitDepth.fromPcmEncoding(lastPcmEncoding),
+        return AudioStateSnapshot(
+            state = stateName,
+            isPlaying = isPlaying,
+            isBuffering = playbackState == Player.STATE_BUFFERING,
+            currentIndex = currentIndex,
+            positionMs = positionMs.coerceAtLeast(0L),
+            durationMs = safeDuration,
+            bufferedPositionMs = bufferedPositionMs.coerceAtLeast(0L),
+            repeatMode = repeatName,
+            shuffleMode = shuffleMode,
+            volume = volume,
+            codec = lastCodec,
+            sampleRate = lastSampleRate,
+            bitrate = lastBitrate,
+            channelCount = lastChannelCount,
+            bitDepth = FormatBitDepth.fromPcmEncoding(lastPcmEncoding),
+            lastErrorCode = _state.value.lastErrorCode,
+            lastErrorMessage = _state.value.lastErrorMessage,
         )
     }
 }

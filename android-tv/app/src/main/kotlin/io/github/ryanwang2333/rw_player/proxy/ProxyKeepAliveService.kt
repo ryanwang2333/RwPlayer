@@ -29,13 +29,23 @@ class ProxyKeepAliveService : Service() {
 
         const val ACTION_START = "io.github.ryanwang2333.rw_player.proxy.START"
         const val ACTION_STOP = "io.github.ryanwang2333.rw_player.proxy.STOP"
+        const val EXTRA_MEMORY_TIER = "memoryTier"
+        const val EXTRA_MANAGE_NATIVE_PROXY = "manageNativeProxy"
 
         @Volatile
         private var instance: ProxyKeepAliveService? = null
 
-        fun start(context: Context) {
+        fun start(
+            context: Context,
+            memoryTier: String? = null,
+            manageNativeProxy: Boolean = false,
+        ) {
             val intent = Intent(context, ProxyKeepAliveService::class.java).apply {
                 action = ACTION_START
+                if (!memoryTier.isNullOrBlank()) {
+                    putExtra(EXTRA_MEMORY_TIER, memoryTier)
+                }
+                putExtra(EXTRA_MANAGE_NATIVE_PROXY, manageNativeProxy)
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -65,8 +75,13 @@ class ProxyKeepAliveService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var managingNativeProxy: Boolean = false
 
     private val idleStopRunnable = Runnable {
+        if (managingNativeProxy) {
+            CoreProxyNative.stop()
+            managingNativeProxy = false
+        }
         releaseLocks()
         stopForegroundCompat()
         stopSelf()
@@ -82,10 +97,29 @@ class ProxyKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            if (managingNativeProxy) {
+                CoreProxyNative.stop()
+                managingNativeProxy = false
+            }
             releaseLocks()
             stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        val manageProxy = intent?.getBooleanExtra(EXTRA_MANAGE_NATIVE_PROXY, false) == true
+        if (manageProxy) {
+            managingNativeProxy = true
+            val tier = intent.getStringExtra(EXTRA_MEMORY_TIER).orEmpty().ifBlank { "standard" }
+            if (!CoreProxyNative.isRunning()) {
+                Thread(
+                    { CoreProxyNative.startForMemoryTier(tier) },
+                    "rw-core-proxy-service-start",
+                ).apply {
+                    isDaemon = true
+                    start()
+                }
+            }
         }
 
         enterForeground()
@@ -201,6 +235,10 @@ class ProxyKeepAliveService : Service() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        if (managingNativeProxy) {
+            CoreProxyNative.stop()
+            managingNativeProxy = false
+        }
         releaseLocks()
         stopForegroundCompat()
         if (instance === this) {

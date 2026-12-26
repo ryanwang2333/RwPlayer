@@ -76,6 +76,7 @@ class SubtitleAssController(
 
     private val assDisabled = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
+    private val handlerLock = Any()
 
     @Volatile
     var lastDegradeReason: String? = null
@@ -332,12 +333,15 @@ class SubtitleAssController(
     }
 
     private fun loadFontFileSafely(file: File) {
-        val handler = assHandler ?: return
         runCatching {
             if (released.get() || assDisabled.get()) return
             val bytes = file.readBytes()
-            if (bytes.isNotEmpty() && !released.get() && !assDisabled.get()) {
-                handler.addFont(file.name, bytes)
+            if (bytes.isEmpty() || released.get() || assDisabled.get()) return
+            synchronized(handlerLock) {
+                val handler = assHandler
+                if (handler != null && !released.get() && !assDisabled.get()) {
+                    handler.addFont(file.name, bytes)
+                }
             }
         }.onFailure { err ->
             Log.w(TAG, "Failed to load fallback font ${file.name}: ${err.message}")
@@ -346,9 +350,12 @@ class SubtitleAssController(
 
     fun release() {
         if (released.compareAndSet(false, true)) {
-            val handler = assHandler
-            assHandler = null
-            subtitleParserFactory = null
+            val handler = synchronized(handlerLock) {
+                val current = assHandler
+                assHandler = null
+                subtitleParserFactory = null
+                current
+            }
             if (handler != null) {
                 runCatching {
                     handler.release()
