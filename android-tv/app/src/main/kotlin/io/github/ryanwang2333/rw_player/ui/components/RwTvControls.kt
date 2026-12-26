@@ -1,7 +1,19 @@
 package io.github.ryanwang2333.rw_player.ui.components
 
+import android.content.Context
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.SystemClock
-import androidx.activity.compose.BackHandler
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,19 +22,17 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,101 +46,72 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import io.github.ryanwang2333.rw_player.ui.focus.LocalRwTvRowNav
+import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
 import kotlinx.coroutines.launch
 
-enum class TvEditKey {
-    BACK,
-    ESCAPE,
-    DIRECTION_UP,
-    DIRECTION_DOWN,
-    ENTER,
-    DPAD_CENTER,
-    OTHER,
-}
-
-enum class TvEditKeyAction {
-    NONE,
-    EXIT_STAY,
-    EXIT_MOVE_UP,
-    EXIT_MOVE_DOWN,
-    EXIT_CONFIRM,
-}
-
-data class TvEditExitPlan(
-    val shouldExit: Boolean,
-    val returnFocusToSelf: Boolean,
-    val moveDirection: Int,
+/**
+ * 弹窗输入草稿状态（纯 Kotlin，便于 JVM 单元测试）。
+ */
+data class ModalEditDraft(
+    val original: String,
+    val draft: String,
+    val cursorIndex: Int,
 )
 
-fun resolveTvEditKeyAction(
-    key: TvEditKey,
-    isKeyDown: Boolean,
-): TvEditKeyAction {
-    if (!isKeyDown) return TvEditKeyAction.NONE
-    return when (key) {
-        TvEditKey.BACK, TvEditKey.ESCAPE -> TvEditKeyAction.EXIT_STAY
-        TvEditKey.DIRECTION_UP -> TvEditKeyAction.EXIT_MOVE_UP
-        TvEditKey.DIRECTION_DOWN -> TvEditKeyAction.EXIT_MOVE_DOWN
-        TvEditKey.ENTER, TvEditKey.DPAD_CENTER -> TvEditKeyAction.EXIT_CONFIRM
-        TvEditKey.OTHER -> TvEditKeyAction.NONE
-    }
-}
+fun createModalEditDraft(value: String): ModalEditDraft = ModalEditDraft(
+    original = value,
+    draft = value,
+    cursorIndex = value.length,
+)
 
-fun planTvEditExit(action: TvEditKeyAction): TvEditExitPlan = when (action) {
-    TvEditKeyAction.EXIT_MOVE_UP -> TvEditExitPlan(true, returnFocusToSelf = false, moveDirection = -1)
-    TvEditKeyAction.EXIT_MOVE_DOWN -> TvEditExitPlan(true, returnFocusToSelf = false, moveDirection = 1)
-    TvEditKeyAction.EXIT_STAY, TvEditKeyAction.EXIT_CONFIRM -> TvEditExitPlan(true, returnFocusToSelf = true, moveDirection = 0)
-    TvEditKeyAction.NONE -> TvEditExitPlan(false, returnFocusToSelf = false, moveDirection = 0)
-}
+fun resolveModalEditCommit(draft: ModalEditDraft, confirmed: Boolean): String =
+    if (confirmed) draft.draft else draft.original
 
 /**
- * 纯函数：当整个输入框子树失去焦点（`!subtreeHasFocus`）时，无条件强制清除编辑态，
- * 彻底杜绝「编辑态绿框」与「其他栏位蓝框」同时残留。
+ * 过滤弹窗刚打开瞬间的残留确认键事件（避免打开即关闭）。
  */
-fun resolveEditingOnSubtreeFocusChange(
-    currentlyEditing: Boolean,
-    subtreeHasFocus: Boolean,
-): Boolean = if (!subtreeHasFocus) false else currentlyEditing
+fun shouldIgnoreModalConfirmKey(
+    openedAtMs: Long,
+    nowMs: Long,
+    guardMs: Long = 350L,
+): Boolean = nowMs >= openedAtMs && (nowMs - openedAtMs) < guardMs
 
-private fun Key.toTvEditKey(): TvEditKey = when (this) {
-    Key.Back -> TvEditKey.BACK
-    Key.Escape -> TvEditKey.ESCAPE
-    Key.DirectionUp -> TvEditKey.DIRECTION_UP
-    Key.DirectionDown -> TvEditKey.DIRECTION_DOWN
-    Key.Enter, Key.NumPadEnter -> TvEditKey.ENTER
-    Key.DirectionCenter -> TvEditKey.DPAD_CENTER
-    else -> TvEditKey.OTHER
+/**
+ * 密码浏览态掩码格式化。
+ */
+fun formatMaskedPassword(
+    value: String,
+    isPassword: Boolean,
+    maxDots: Int = 24,
+): String = if (isPassword && value.isNotEmpty()) {
+    "•".repeat(value.length.coerceAtMost(maxDots))
+} else {
+    value
 }
 
 class DoubleBackExitTracker(
@@ -162,21 +143,22 @@ class DoubleBackExitTracker(
 
 private val DefaultFieldBg = Color(0xFF1A2232)
 private val DefaultFieldFocusedBg = Color(0xFF202B40)
-private val DefaultFieldEditingBg = Color(0xFF0F172A)
 private val DefaultFieldBorder = Color(0xFF253046)
+private val DefaultDialogBg = Color(0xFF131924)
 private val DefaultFocusAccent = Color(0xFF38BDF8)
-private val DefaultEditAccent = Color(0xFF34D399)
+private val DefaultConfirmAccent = Color(0xFF34D399)
 private val DefaultTextPrimary = Color(0xFFF1F5F9)
 private val DefaultTextSecondary = Color(0xFF94A3B8)
 private val DefaultToastBg = Color(0xE6141A26)
 
 /**
- * 极简定型版纯遥控器两段式 TV 输入框（Step 2.1）：
- * - 零右上角提示文字、零示例占位符，仅凭边框色与亮色光标区分状态；
- * - 根容器监听 `onFocusChanged`：一旦 `!state.hasFocus`，立刻强制复位 `isEditing = false`，
- *   彻底根治「焦点切走后原栏位残留绿框」；
- * - 进入编辑态自动将光标置于文本末尾（便于 `https://` 预填直接续写或退格修改）。
+ * Android TV 标准极简输入组件（Step 2.2）：
+ * - 行内始终是纯展示可聚焦 `Surface`（无绿框、无右侧提示文字、无占位示例），
+ *   彻底根治滚动容器内动态焦点交接导致的闪焦、残框与锁死；
+ * - 按确定键打开独立 `Dialog`，内嵌原生 Android `EditText`，完美兼容遥控器软键盘与实体键盘，
+ *   打开时自动聚焦并将光标定位到末尾；关闭后稳定归还原行焦点。
  */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun RwTvTextField(
     label: String,
@@ -194,82 +176,28 @@ fun RwTvTextField(
     val outerFocusRequester = remember(rowNav?.rowId) { rowNav?.self ?: FocusRequester() }
     val resolvedUp = upTarget ?: rowNav?.up
     val resolvedDown = downTarget ?: rowNav?.down
-
-    val inputFocusRequester = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
-    var isEditing by remember { mutableStateOf(false) }
-    var outerFocused by remember { mutableStateOf(false) }
-    var inputFocused by remember { mutableStateOf(false) }
-    var suppressEnterUpUntilMs by remember { mutableLongStateOf(0L) }
-    var lastExitPlanReturnToSelf by remember { mutableStateOf(false) }
-    var fieldValue by remember {
-        mutableStateOf(TextFieldValue(text = value, selection = TextRange(value.length)))
+    var showDialog by remember { mutableStateOf(false) }
+    var dialogOpenedAtMs by remember { mutableLongStateOf(0L) }
+    var suppressReopenUntilMs by remember { mutableLongStateOf(0L) }
+
+    fun openDialog() {
+        val now = SystemClock.elapsedRealtime()
+        if (now < suppressReopenUntilMs || showDialog) return
+        dialogOpenedAtMs = now
+        showDialog = true
+        onEditingChange(true)
     }
 
-    LaunchedEffect(value) {
-        if (fieldValue.text != value) {
-            fieldValue = TextFieldValue(
-                text = value,
-                selection = TextRange(value.length),
-            )
-        }
-    }
-
-    fun enterEditing() {
-        if (isEditing) return
-        if (SystemClock.elapsedRealtime() < suppressEnterUpUntilMs) return
-        fieldValue = TextFieldValue(text = value, selection = TextRange(value.length))
-        lastExitPlanReturnToSelf = false
-        isEditing = true
-    }
-
-    fun exitEditing(plan: TvEditExitPlan, fromConfirmKey: Boolean = false) {
-        if (!isEditing) return
-        if (fromConfirmKey) {
-            suppressEnterUpUntilMs = SystemClock.elapsedRealtime() + 300L
-        }
-        keyboardController?.hide()
-        lastExitPlanReturnToSelf = plan.returnFocusToSelf
-        inputFocused = false
-        isEditing = false
-
-        if (!plan.returnFocusToSelf && plan.moveDirection != 0) {
-            val target = if (plan.moveDirection < 0) resolvedUp else resolvedDown
-            if (target != null && target !== FocusRequester.Default) {
-                runCatching { target.requestFocus() }
-            } else {
-                scope.launch {
-                    withFrameNanos { }
-                    val dir = if (plan.moveDirection < 0) FocusDirection.Up else FocusDirection.Down
-                    runCatching { focusManager.moveFocus(dir) }
-                }
-            }
-        } else if (plan.returnFocusToSelf) {
-            scope.launch {
-                withFrameNanos { }
-                runCatching { outerFocusRequester.requestFocus() }
-            }
-        }
-    }
-
-    LaunchedEffect(isEditing) {
-        onEditingChange(isEditing)
-        if (isEditing) {
+    fun closeDialogAndRestoreFocus() {
+        suppressReopenUntilMs = SystemClock.elapsedRealtime() + 320L
+        showDialog = false
+        onEditingChange(false)
+        scope.launch {
             withFrameNanos { }
-            runCatching { inputFocusRequester.requestFocus() }
             withFrameNanos { }
-            keyboardController?.show()
-        } else {
-            inputFocused = false
-            keyboardController?.hide()
-            if (lastExitPlanReturnToSelf) {
-                lastExitPlanReturnToSelf = false
-                withFrameNanos { }
-                runCatching { outerFocusRequester.requestFocus() }
-            }
+            runCatching { outerFocusRequester.requestFocus() }
         }
     }
 
@@ -277,154 +205,281 @@ fun RwTvTextField(
         onDispose { onEditingChange(false) }
     }
 
-    BackHandler(enabled = isEditing) {
-        exitEditing(planTvEditExit(TvEditKeyAction.EXIT_STAY))
-    }
+    val displayValue = formatMaskedPassword(value, isPassword)
 
-    val visualBorderColor = when {
-        isEditing -> DefaultEditAccent
-        outerFocused -> focusAccent
-        else -> DefaultFieldBorder
-    }
-    val visualBgColor = when {
-        isEditing -> DefaultFieldEditingBg
-        outerFocused -> DefaultFieldFocusedBg
-        else -> DefaultFieldBg
-    }
-    val displayValue = if (isPassword && value.isNotEmpty()) {
-        "•".repeat(value.length.coerceAtMost(24))
-    } else {
-        value
-    }
-
-    // 根容器监听整个子树焦点：一旦焦点离开本输入框（含切到其他字段），无条件立即复位编辑态
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .onFocusChanged { focusState ->
-                val nextEditing = resolveEditingOnSubtreeFocusChange(isEditing, focusState.hasFocus)
-                if (!nextEditing && isEditing) {
-                    isEditing = false
-                    inputFocused = false
-                    lastExitPlanReturnToSelf = false
-                    keyboardController?.hide()
-                }
-            },
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = label,
-            color = if (isEditing) DefaultEditAccent else DefaultTextSecondary,
+            color = DefaultTextSecondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
         )
 
-        val shape = RoundedCornerShape(8.dp)
-        Box(
+        Surface(
+            onClick = { openDialog() },
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer {
-                    val s = if (outerFocused && !isEditing) 1.008f else 1f
-                    scaleX = s
-                    scaleY = s
-                }
-                .clip(shape)
-                .background(visualBgColor)
-                .border(
-                    width = if (isEditing || outerFocused) 2.dp else 1.dp,
-                    color = visualBorderColor,
-                    shape = shape,
-                ),
+                .focusRequester(outerFocusRequester)
+                .focusProperties {
+                    up = resolvedUp ?: FocusRequester.Cancel
+                    down = resolvedDown ?: FocusRequester.Cancel
+                    left = FocusRequester.Cancel
+                    right = FocusRequester.Cancel
+                },
+            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(8.dp)),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = DefaultFieldBg,
+                focusedContainerColor = DefaultFieldFocusedBg,
+                contentColor = DefaultTextPrimary,
+                focusedContentColor = Color.White,
+            ),
+            border = ClickableSurfaceDefaults.border(
+                border = Border(border = BorderStroke(1.dp, DefaultFieldBorder)),
+                focusedBorder = Border(border = BorderStroke(2.dp, focusAccent)),
+            ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.008f),
         ) {
-            // 常驻焦点锚点，消除切换编辑态时的焦点真空闪烁
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .focusRequester(outerFocusRequester)
-                    .focusProperties {
-                        canFocus = !(isEditing && inputFocused)
-                        up = resolvedUp ?: FocusRequester.Cancel
-                        down = resolvedDown ?: FocusRequester.Cancel
-                        left = FocusRequester.Cancel
-                        right = FocusRequester.Cancel
-                    }
-                    .onFocusChanged { outerFocused = it.isFocused }
-                    .onPreviewKeyEvent { keyEvent ->
-                        if (isEditing) return@onPreviewKeyEvent false
-                        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (keyEvent.key) {
-                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                                enterEditing()
-                                true
-                            }
-                            else -> false
-                        }
-                    }
-                    .focusable(),
-            )
-
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
-                if (!isEditing) {
-                    Text(
-                        text = if (displayValue.isNotEmpty()) displayValue else placeholder,
-                        color = if (displayValue.isEmpty()) Color(0xFF475569) else DefaultTextPrimary,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
-                    BasicTextField(
-                        value = fieldValue,
-                        onValueChange = { next ->
-                            fieldValue = next
-                            if (next.text != value) {
-                                onValueChange(next.text)
+                Text(
+                    text = if (displayValue.isNotEmpty()) displayValue else placeholder,
+                    color = if (displayValue.isEmpty()) Color(0xFF475569) else DefaultTextPrimary,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+    if (showDialog) {
+        TvNativeEditDialog(
+            title = label,
+            initialValue = value,
+            isPassword = isPassword,
+            openedAtMs = dialogOpenedAtMs,
+            onConfirm = { newText ->
+                if (newText != value) {
+                    onValueChange(newText)
+                }
+                closeDialogAndRestoreFocus()
+            },
+            onCancel = {
+                closeDialogAndRestoreFocus()
+            },
+        )
+    }
+}
+
+@Composable
+private fun TvNativeEditDialog(
+    title: String,
+    initialValue: String,
+    isPassword: Boolean,
+    openedAtMs: Long,
+    onConfirm: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val context = LocalContext.current
+    val initialDraft = remember(initialValue) { createModalEditDraft(initialValue) }
+    var draftText by remember { mutableStateOf(initialDraft.draft) }
+    var editTextRef by remember { mutableStateOf<EditText?>(null) }
+    val confirmBtnFocus = remember { FocusRequester() }
+    val cancelBtnFocus = remember { FocusRequester() }
+
+    fun hideKeyboard() {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val target = editTextRef ?: return
+        imm?.hideSoftInputFromWindow(target.windowToken, 0)
+    }
+
+    fun confirmAndClose() {
+        val finalText = editTextRef?.text?.toString() ?: draftText
+        hideKeyboard()
+        onConfirm(resolveModalEditCommit(initialDraft.copy(draft = finalText), confirmed = true))
+    }
+
+    fun cancelAndClose() {
+        hideKeyboard()
+        onCancel()
+    }
+
+    Dialog(
+        onDismissRequest = { cancelAndClose() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x9905070B))
+                .padding(top = 86.dp, start = 48.dp, end = 48.dp),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(640.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(DefaultDialogBg)
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 26.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = DefaultTextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth(),
+                    factory = { ctx ->
+                        val dp = { value: Float ->
+                            TypedValue.applyDimension(
+                                TypedValue.COMPLEX_UNIT_DIP,
+                                value,
+                                ctx.resources.displayMetrics,
+                            ).toInt()
+                        }
+                        val bgDrawable = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = dp(8f).toFloat()
+                            setColor(AndroidColor.parseColor("#FF0F172A"))
+                            setStroke(dp(2f), AndroidColor.parseColor("#FF38BDF8"))
+                        }
+                        EditText(ctx).apply {
+                            isSingleLine = true
+                            maxLines = 1
+                            gravity = Gravity.CENTER_VERTICAL
+                            background = bgDrawable
+                            setTextColor(AndroidColor.parseColor("#FFF8FAFC"))
+                            setHintTextColor(AndroidColor.parseColor("#FF64748B"))
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+                            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                            inputType = if (isPassword) {
+                                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                            } else if (title.contains("地址")) {
+                                InputType.TYPE_CLASS_TEXT or
+                                    InputType.TYPE_TEXT_VARIATION_URI or
+                                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                            } else {
+                                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                             }
-                        },
-                        singleLine = true,
-                        visualTransformation = if (isPassword) {
-                            PasswordVisualTransformation()
-                        } else {
-                            VisualTransformation.None
-                        },
-                        textStyle = TextStyle(
-                            color = DefaultTextPrimary,
-                            fontSize = 14.sp,
-                        ),
-                        cursorBrush = SolidColor(Color(0xFF6EE7B7)),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                exitEditing(
-                                    planTvEditExit(TvEditKeyAction.EXIT_CONFIRM),
-                                    fromConfirmKey = true,
-                                )
-                            },
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(inputFocusRequester)
-                            .onFocusChanged { inputFocused = it.isFocused }
-                            .onPreviewKeyEvent { keyEvent ->
-                                val action = resolveTvEditKeyAction(
-                                    key = keyEvent.key.toTvEditKey(),
-                                    isKeyDown = keyEvent.type == KeyEventType.KeyDown,
-                                )
-                                val plan = planTvEditExit(action)
-                                if (plan.shouldExit) {
-                                    exitEditing(
-                                        plan = plan,
-                                        fromConfirmKey = action == TvEditKeyAction.EXIT_CONFIRM,
-                                    )
+                            isFocusable = true
+                            isFocusableInTouchMode = true
+
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                textCursorDrawable = GradientDrawable().apply {
+                                    shape = GradientDrawable.RECTANGLE
+                                    setSize(dp(2f).coerceAtLeast(2), dp(22f))
+                                    setColor(AndroidColor.parseColor("#FF6EE7B7"))
+                                }
+                            }
+
+                            setText(initialDraft.draft)
+                            setSelection(initialDraft.cursorIndex.coerceIn(0, text.length))
+
+                            addTextChangedListener(object : TextWatcher {
+                                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                                override fun afterTextChanged(s: Editable?) {
+                                    draftText = s?.toString().orEmpty()
+                                }
+                            })
+
+                            setOnEditorActionListener { _, actionId, _ ->
+                                if (actionId == EditorInfo.IME_ACTION_DONE ||
+                                    actionId == EditorInfo.IME_ACTION_GO ||
+                                    actionId == EditorInfo.IME_ACTION_SEND
+                                ) {
+                                    if (!shouldIgnoreModalConfirmKey(openedAtMs, SystemClock.elapsedRealtime())) {
+                                        confirmAndClose()
+                                    }
                                     true
                                 } else {
                                     false
                                 }
-                            },
+                            }
+
+                            setOnKeyListener { _, keyCode, event ->
+                                if (event.action == KeyEvent.ACTION_DOWN) {
+                                    when (keyCode) {
+                                        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                                            if (!shouldIgnoreModalConfirmKey(openedAtMs, SystemClock.elapsedRealtime())) {
+                                                confirmAndClose()
+                                            }
+                                            true
+                                        }
+                                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                            runCatching { confirmBtnFocus.requestFocus() }
+                                            true
+                                        }
+                                        KeyEvent.KEYCODE_ESCAPE -> {
+                                            cancelAndClose()
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                } else {
+                                    false
+                                }
+                            }
+
+                            editTextRef = this
+                            post {
+                                requestFocus()
+                                setSelection(text.length)
+                                val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+                            }
+                        }
+                    },
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                editTextRef?.post {
+                                    editTextRef?.requestFocus()
+                                    editTextRef?.let { et -> et.setSelection(et.text.length) }
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RwTvActionButton(
+                        label = "确定",
+                        accent = DefaultConfirmAccent,
+                        modifier = Modifier
+                            .focusRequester(confirmBtnFocus)
+                            .rwHorizontalBoundary(isFirst = true, isLast = false),
+                        onClick = { confirmAndClose() },
+                    )
+                    RwTvActionButton(
+                        label = "取消",
+                        accent = DefaultTextSecondary,
+                        modifier = Modifier
+                            .focusRequester(cancelBtnFocus)
+                            .rwHorizontalBoundary(isFirst = false, isLast = true),
+                        onClick = { cancelAndClose() },
                     )
                 }
             }

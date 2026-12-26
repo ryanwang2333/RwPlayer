@@ -5,9 +5,6 @@ import io.github.ryanwang2333.rw_player.player.PlayerBridge
 import io.github.ryanwang2333.rw_player.player.SubtitleAssController
 import io.github.ryanwang2333.rw_player.proxy.CoreProxyNative
 import io.github.ryanwang2333.rw_player.ui.components.DoubleBackExitTracker
-import io.github.ryanwang2333.rw_player.ui.components.TvEditKey
-import io.github.ryanwang2333.rw_player.ui.components.TvEditKeyAction
-import io.github.ryanwang2333.rw_player.ui.components.resolveTvEditKeyAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,36 +49,15 @@ class Step1UnitTest {
     }
 
     @Test
-    fun tvEditKeyActionHandlesExitAndNavigation() {
-        assertEquals(TvEditKeyAction.EXIT_STAY, resolveTvEditKeyAction(TvEditKey.BACK, true))
-        assertEquals(TvEditKeyAction.EXIT_STAY, resolveTvEditKeyAction(TvEditKey.ESCAPE, true))
-        assertEquals(TvEditKeyAction.EXIT_MOVE_UP, resolveTvEditKeyAction(TvEditKey.DIRECTION_UP, true))
-        assertEquals(TvEditKeyAction.EXIT_MOVE_DOWN, resolveTvEditKeyAction(TvEditKey.DIRECTION_DOWN, true))
-        assertEquals(TvEditKeyAction.EXIT_CONFIRM, resolveTvEditKeyAction(TvEditKey.ENTER, true))
-        assertEquals(TvEditKeyAction.EXIT_CONFIRM, resolveTvEditKeyAction(TvEditKey.DPAD_CENTER, true))
-        assertEquals(TvEditKeyAction.NONE, resolveTvEditKeyAction(TvEditKey.OTHER, true))
-
-        // KeyUp 阶段不触发退出动作，避免误消费
-        assertEquals(TvEditKeyAction.NONE, resolveTvEditKeyAction(TvEditKey.BACK, false))
-        assertEquals(TvEditKeyAction.NONE, resolveTvEditKeyAction(TvEditKey.DIRECTION_DOWN, false))
-        assertEquals(TvEditKeyAction.NONE, resolveTvEditKeyAction(TvEditKey.ENTER, false))
-    }
-
-    @Test
     fun doubleBackExitTrackerRespectsWindow() {
         val tracker = DoubleBackExitTracker(windowMs = 2_000L)
 
-        // 首次返回 -> 提示
         assertEquals(DoubleBackExitTracker.Result.SHOW_PROMPT, tracker.onBackPressed(10_000L))
-        // 2s 内二次返回 -> 退出
         assertEquals(DoubleBackExitTracker.Result.EXIT, tracker.onBackPressed(11_800L))
 
-        // 退出后重置：再次按下视为首次
         assertEquals(DoubleBackExitTracker.Result.SHOW_PROMPT, tracker.onBackPressed(12_000L))
-        // 恰好边界 2000ms -> 仍退出
         assertEquals(DoubleBackExitTracker.Result.EXIT, tracker.onBackPressed(14_000L))
 
-        // 超时后重新计次
         assertEquals(DoubleBackExitTracker.Result.SHOW_PROMPT, tracker.onBackPressed(20_000L))
         assertEquals(DoubleBackExitTracker.Result.SHOW_PROMPT, tracker.onBackPressed(22_001L))
         assertEquals(DoubleBackExitTracker.Result.EXIT, tracker.onBackPressed(23_500L))

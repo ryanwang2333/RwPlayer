@@ -28,7 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -271,12 +270,6 @@ private fun Step2AppShell(
     var connectStatusOk by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
 
-    // 编辑态计数：保证输入框编辑态优先拦截返回键
-    var activeEditCount by remember { mutableIntStateOf(0) }
-    val onFieldEditingChange: (Boolean) -> Unit = { editing ->
-        activeEditCount = (activeEditCount + if (editing) 1 else -1).coerceAtLeast(0)
-    }
-
     // 底部浮动提示胶囊（双击退出 & 操作反馈）
     val exitTracker = remember { DoubleBackExitTracker(windowMs = 2_000L) }
     var hintMessage by remember { mutableStateOf("") }
@@ -293,8 +286,8 @@ private fun Step2AppShell(
         }
     }
 
-    // 分级返回：编辑态 -> 剧集子页 -> 非首页切回首页 -> 首页双击退出
-    BackHandler(enabled = activeEditCount == 0) {
+    // 分级返回：输入弹窗自带独立 dismissOnBackPress -> 剧集子页 -> 非首页切回首页 -> 首页双击退出
+    BackHandler(enabled = true) {
         when {
             currentTab == Step2Tab.LIBRARY && selectedSeries != null -> {
                 selectedSeries = null
@@ -414,7 +407,6 @@ private fun Step2AppShell(
                 statusMessage = connectStatusMsg,
                 statusOk = connectStatusOk,
                 busy = busy,
-                onFieldEditingChange = onFieldEditingChange,
                 onSaveOnly = { draft ->
                     if (!AppSettings.isValidServerUrl(draft.baseUrl)) {
                         connectStatusOk = false
@@ -538,7 +530,6 @@ private fun Step2AppShell(
                 playerState = playerState,
                 afrMode = savedSettings.afrMode,
                 hdrMode = savedSettings.hdrMode,
-                onFieldEditingChange = onFieldEditingChange,
                 onLaunchPlayer = { url, subUrl ->
                     val subJson = if (subUrl.isNotBlank()) {
                         JSONArray().put(
@@ -634,7 +625,6 @@ private fun ConnectSettingsTab(
     statusMessage: String,
     statusOk: Boolean?,
     busy: Boolean,
-    onFieldEditingChange: (Boolean) -> Unit,
     onSaveOnly: (AppSettings) -> Unit,
     onSaveAndTest: (AppSettings) -> Unit,
     onClearSettings: () -> Unit,
@@ -731,7 +721,6 @@ private fun ConnectSettingsTab(
                 label = "服务器地址",
                 value = baseUrl,
                 onValueChange = { baseUrl = it },
-                onEditingChange = onFieldEditingChange,
             )
         }
 
@@ -740,7 +729,6 @@ private fun ConnectSettingsTab(
                 label = "用户名",
                 value = username,
                 onValueChange = { username = it },
-                onEditingChange = onFieldEditingChange,
             )
         }
 
@@ -750,7 +738,6 @@ private fun ConnectSettingsTab(
                 value = password,
                 isPassword = true,
                 onValueChange = { password = it },
-                onEditingChange = onFieldEditingChange,
             )
         }
 
@@ -759,7 +746,6 @@ private fun ConnectSettingsTab(
                 label = "片库索引地址",
                 value = catalogUrl,
                 onValueChange = { catalogUrl = it },
-                onEditingChange = onFieldEditingChange,
             )
         }
 
@@ -768,7 +754,6 @@ private fun ConnectSettingsTab(
                 label = "音乐目录",
                 value = musicRoot,
                 onValueChange = { musicRoot = it },
-                onEditingChange = onFieldEditingChange,
             )
         }
 
@@ -777,7 +762,6 @@ private fun ConnectSettingsTab(
                 label = "影视目录",
                 value = rootPath,
                 onValueChange = { rootPath = it },
-                onEditingChange = onFieldEditingChange,
             )
         }
 
@@ -1181,7 +1165,6 @@ private fun DiagnosticsTab(
     playerState: PlayerBridge.PlayerSnapshot,
     afrMode: String,
     hdrMode: String,
-    onFieldEditingChange: (Boolean) -> Unit,
     onLaunchPlayer: (url: String, subUrl: String) -> Unit,
     onLaunchExternal: (url: String) -> Unit,
 ) {
@@ -1338,7 +1321,6 @@ private fun DiagnosticsTab(
                 label = "视频地址",
                 value = videoUrl,
                 onValueChange = { videoUrl = it },
-                onEditingChange = onFieldEditingChange,
             )
         }
 
@@ -1347,7 +1329,6 @@ private fun DiagnosticsTab(
                 label = "字幕地址",
                 value = subtitleUrl,
                 onValueChange = { subtitleUrl = it },
-                onEditingChange = onFieldEditingChange,
             )
         }
 
@@ -1378,7 +1359,6 @@ private fun DiagnosticsTab(
                 label = "音频地址",
                 value = audioUrl,
                 onValueChange = { audioUrl = it },
-                onEditingChange = onFieldEditingChange,
             )
         }
 

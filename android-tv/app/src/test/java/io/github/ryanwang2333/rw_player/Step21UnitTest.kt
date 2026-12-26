@@ -1,7 +1,10 @@
 package io.github.ryanwang2333.rw_player
 
 import io.github.ryanwang2333.rw_player.data.AppSettings
-import io.github.ryanwang2333.rw_player.ui.components.resolveEditingOnSubtreeFocusChange
+import io.github.ryanwang2333.rw_player.ui.components.createModalEditDraft
+import io.github.ryanwang2333.rw_player.ui.components.formatMaskedPassword
+import io.github.ryanwang2333.rw_player.ui.components.resolveModalEditCommit
+import io.github.ryanwang2333.rw_player.ui.components.shouldIgnoreModalConfirmKey
 import io.github.ryanwang2333.rw_player.ui.player.PlaybackUiPhase
 import io.github.ryanwang2333.rw_player.ui.player.formatPlayerTime
 import io.github.ryanwang2333.rw_player.ui.player.formatResolutionBadge
@@ -15,11 +18,28 @@ import org.junit.Test
 
 class Step21UnitTest {
     @Test
-    fun textFieldBlurClearsEditingStateToPreventStaleGreenBorder() {
-        assertTrue(resolveEditingOnSubtreeFocusChange(currentlyEditing = true, subtreeHasFocus = true))
-        assertFalse(resolveEditingOnSubtreeFocusChange(currentlyEditing = true, subtreeHasFocus = false))
-        assertFalse(resolveEditingOnSubtreeFocusChange(currentlyEditing = false, subtreeHasFocus = true))
-        assertFalse(resolveEditingOnSubtreeFocusChange(currentlyEditing = false, subtreeHasFocus = false))
+    fun modalEditDraftCursorConfirmCancelAndGuard() {
+        val initial = createModalEditDraft("https://")
+        assertEquals("https://", initial.original)
+        assertEquals("https://", initial.draft)
+        assertEquals(8, initial.cursorIndex)
+
+        val edited = initial.copy(draft = "https://drive.rwgeek.com")
+        assertEquals("https://drive.rwgeek.com", resolveModalEditCommit(edited, confirmed = true))
+        assertEquals("https://", resolveModalEditCommit(edited, confirmed = false))
+
+        assertTrue(shouldIgnoreModalConfirmKey(openedAtMs = 1_000L, nowMs = 1_100L))
+        assertTrue(shouldIgnoreModalConfirmKey(openedAtMs = 1_000L, nowMs = 1_349L))
+        assertFalse(shouldIgnoreModalConfirmKey(openedAtMs = 1_000L, nowMs = 1_350L))
+        assertFalse(shouldIgnoreModalConfirmKey(openedAtMs = 1_000L, nowMs = 2_000L))
+    }
+
+    @Test
+    fun passwordMaskingFormatsCleanly() {
+        assertEquals("", formatMaskedPassword("", isPassword = true))
+        assertEquals("••••••", formatMaskedPassword("secret", isPassword = true))
+        assertEquals("•".repeat(24), formatMaskedPassword("x".repeat(40), isPassword = true))
+        assertEquals("plain", formatMaskedPassword("plain", isPassword = false))
     }
 
     @Test
@@ -38,7 +58,6 @@ class Step21UnitTest {
 
     @Test
     fun playbackPhaseNeverMasksErrorOrIdleAsPaused() {
-        // 有真实错误时无论 ExoPlayer 退到什么状态都必须是 ERROR
         assertEquals(
             PlaybackUiPhase.ERROR,
             resolvePlaybackPhase(playbackState = 1, playWhenReady = true, isPlaying = false, playbackSuppressionReason = 0, hasError = true),
@@ -49,7 +68,6 @@ class Step21UnitTest {
         )
         assertEquals("播放失败", playbackPhaseLabel(PlaybackUiPhase.ERROR))
 
-        // STATE_IDLE 无错误时是 PREPARING，而非 PAUSED
         assertEquals(
             PlaybackUiPhase.PREPARING,
             resolvePlaybackPhase(playbackState = 1, playWhenReady = true, isPlaying = false, playbackSuppressionReason = 0, hasError = false),

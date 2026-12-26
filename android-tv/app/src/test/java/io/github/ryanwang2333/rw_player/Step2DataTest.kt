@@ -4,9 +4,6 @@ import io.github.ryanwang2333.rw_player.data.AppSettings
 import io.github.ryanwang2333.rw_player.data.CatalogRepository
 import io.github.ryanwang2333.rw_player.data.OpenListClient
 import io.github.ryanwang2333.rw_player.data.ProxySessionCoordinator
-import io.github.ryanwang2333.rw_player.ui.components.TvEditKey
-import io.github.ryanwang2333.rw_player.ui.components.planTvEditExit
-import io.github.ryanwang2333.rw_player.ui.components.resolveTvEditKeyAction
 import io.github.ryanwang2333.rw_player.ui.focus.TvRowTopology
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,29 +26,6 @@ class Step2DataTest {
         assertEquals("pass", topology.prevRowId("actions"))
         assertNull(topology.nextRowId("actions"))
         assertNull(topology.nextRowId("missing"))
-    }
-
-    @Test
-    fun tvEditExitPlanDistinguishesDirectionalVsInPlaceExit() {
-        val upPlan = planTvEditExit(resolveTvEditKeyAction(TvEditKey.DIRECTION_UP, true))
-        assertTrue(upPlan.shouldExit)
-        assertFalse(upPlan.returnFocusToSelf)
-        assertEquals(-1, upPlan.moveDirection)
-
-        val downPlan = planTvEditExit(resolveTvEditKeyAction(TvEditKey.DIRECTION_DOWN, true))
-        assertTrue(downPlan.shouldExit)
-        assertFalse(downPlan.returnFocusToSelf)
-        assertEquals(1, downPlan.moveDirection)
-
-        val backPlan = planTvEditExit(resolveTvEditKeyAction(TvEditKey.BACK, true))
-        assertTrue(backPlan.shouldExit)
-        assertTrue(backPlan.returnFocusToSelf)
-        assertEquals(0, backPlan.moveDirection)
-
-        val donePlan = planTvEditExit(resolveTvEditKeyAction(TvEditKey.ENTER, true))
-        assertTrue(donePlan.shouldExit)
-        assertTrue(donePlan.returnFocusToSelf)
-        assertEquals(0, donePlan.moveDirection)
     }
 
     @Test
