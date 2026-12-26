@@ -53,6 +53,24 @@ data class AppSettings(
         const val MODE_WEBDAV = "webdav"
         const val DEFAULT_ROOT_PATH = "/"
         const val DEFAULT_MUSIC_ROOT_PATH = "/音乐"
+        const val DEFAULT_SERVER_PREFIX = "https://"
+
+        /** 纯 JVM 可测：校验非空且不是未填完的裸 `https://` / `http://`。 */
+        fun isValidServerUrl(rawUrl: String): Boolean {
+            val trimmed = rawUrl.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return false
+            val lower = trimmed.lowercase()
+            if (lower == "https://" || lower == "http://" || lower == "https:" || lower == "http:") {
+                return false
+            }
+            if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
+            val afterScheme = trimmed.substringAfter("://")
+            return afterScheme.isNotBlank() && !afterScheme.startsWith('/')
+        }
+
+        /** 表单初始显示值：未配置时预填可编辑的 `https://`。 */
+        fun initialServerUrlInput(savedBaseUrl: String): String =
+            savedBaseUrl.trim().ifEmpty { DEFAULT_SERVER_PREFIX }
 
         /** 与桌面端 `LocalAppState.normalizePath` 一致。 */
         fun normalizePath(rawPath: String): String {

@@ -319,9 +319,9 @@ private fun Step2AppShell(
         busy = true
         try {
             val normalized = candidate.normalized()
-            if (!normalized.isConfigured) {
+            if (!AppSettings.isValidServerUrl(normalized.baseUrl)) {
                 connectStatusOk = false
-                connectStatusMsg = "请先填写 OpenList 服务器地址（如 https://drive.example.com）"
+                connectStatusMsg = "请输入完整的服务器地址"
                 return
             }
 
@@ -416,6 +416,11 @@ private fun Step2AppShell(
                 busy = busy,
                 onFieldEditingChange = onFieldEditingChange,
                 onSaveOnly = { draft ->
+                    if (!AppSettings.isValidServerUrl(draft.baseUrl)) {
+                        connectStatusOk = false
+                        connectStatusMsg = "请输入完整的服务器地址"
+                        return@ConnectSettingsTab
+                    }
                     settingsRepository.save(draft).onSuccess {
                         savedSettings = it
                         connectStatusOk = true
@@ -635,7 +640,9 @@ private fun ConnectSettingsTab(
     onClearSettings: () -> Unit,
     onShowHint: (String) -> Unit,
 ) {
-    var baseUrl by remember(savedSettings.baseUrl) { mutableStateOf(savedSettings.baseUrl) }
+    var baseUrl by remember(savedSettings.baseUrl) {
+        mutableStateOf(AppSettings.initialServerUrlInput(savedSettings.baseUrl))
+    }
     var username by remember(savedSettings.username) { mutableStateOf(savedSettings.username) }
     var password by remember(savedSettings.password) { mutableStateOf(savedSettings.password) }
     var catalogUrl by remember(savedSettings.catalogUrl) { mutableStateOf(savedSettings.catalogUrl) }
@@ -699,7 +706,7 @@ private fun ConnectSettingsTab(
 
         RwTvFocusSlot(state, "status") { nav ->
             RwTvInfoCard(
-                title = "OpenList 直接连接与偏好设置（Android Keystore AES-256-GCM 加密存储）",
+                title = "连接状态",
                 rowNav = nav,
                 borderColor = when (statusOk) {
                     true -> AccentGreen.copy(alpha = 0.6f)
@@ -721,9 +728,8 @@ private fun ConnectSettingsTab(
 
         RwTvFocusSlot(state, "base_url") {
             RwTvTextField(
-                label = "OpenList 服务器地址（优先 https://，如 https://drive.example.com）",
+                label = "服务器地址",
                 value = baseUrl,
-                placeholder = "https://drive.example.com",
                 onValueChange = { baseUrl = it },
                 onEditingChange = onFieldEditingChange,
             )
@@ -733,7 +739,6 @@ private fun ConnectSettingsTab(
             RwTvTextField(
                 label = "用户名",
                 value = username,
-                placeholder = "admin",
                 onValueChange = { username = it },
                 onEditingChange = onFieldEditingChange,
             )
@@ -741,9 +746,8 @@ private fun ConnectSettingsTab(
 
         RwTvFocusSlot(state, "password") {
             RwTvTextField(
-                label = "密码（加密落盘，浏览态自动掩码）",
+                label = "密码",
                 value = password,
-                placeholder = "输入 OpenList 密码",
                 isPassword = true,
                 onValueChange = { password = it },
                 onEditingChange = onFieldEditingChange,
@@ -752,9 +756,8 @@ private fun ConnectSettingsTab(
 
         RwTvFocusSlot(state, "catalog_url") {
             RwTvTextField(
-                label = "rw_catalog.json 索引地址（可选，留空按桌面端规则自动发现）",
+                label = "片库索引地址",
                 value = catalogUrl,
-                placeholder = "留空自动探测 .well-known / catalog 子域 / 根目录",
                 onValueChange = { catalogUrl = it },
                 onEditingChange = onFieldEditingChange,
             )
@@ -762,9 +765,8 @@ private fun ConnectSettingsTab(
 
         RwTvFocusSlot(state, "music_root") {
             RwTvTextField(
-                label = "音乐目录路径",
+                label = "音乐目录",
                 value = musicRoot,
-                placeholder = "/音乐",
                 onValueChange = { musicRoot = it },
                 onEditingChange = onFieldEditingChange,
             )
@@ -772,9 +774,8 @@ private fun ConnectSettingsTab(
 
         RwTvFocusSlot(state, "root_path") {
             RwTvTextField(
-                label = "影视 / 网盘根目录路径",
+                label = "影视目录",
                 value = rootPath,
-                placeholder = "/",
                 onValueChange = { rootPath = it },
                 onEditingChange = onFieldEditingChange,
             )
@@ -1334,9 +1335,8 @@ private fun DiagnosticsTab(
 
         RwTvFocusSlot(state, "video_url") {
             RwTvTextField(
-                label = "临时视频直链 URL（HTTPS 或 127.0.0.1 本地代理）",
+                label = "视频地址",
                 value = videoUrl,
-                placeholder = "https://example.com/demo.mkv",
                 onValueChange = { videoUrl = it },
                 onEditingChange = onFieldEditingChange,
             )
@@ -1344,9 +1344,8 @@ private fun DiagnosticsTab(
 
         RwTvFocusSlot(state, "sub_url") {
             RwTvTextField(
-                label = "临时外挂字幕 URL（可选）",
+                label = "字幕地址",
                 value = subtitleUrl,
-                placeholder = "https://example.com/demo.ass",
                 onValueChange = { subtitleUrl = it },
                 onEditingChange = onFieldEditingChange,
             )
@@ -1376,9 +1375,8 @@ private fun DiagnosticsTab(
 
         RwTvFocusSlot(state, "audio_url") {
             RwTvTextField(
-                label = "临时无损音频 URL",
+                label = "音频地址",
                 value = audioUrl,
-                placeholder = "https://example.com/lossless.flac",
                 onValueChange = { audioUrl = it },
                 onEditingChange = onFieldEditingChange,
             )

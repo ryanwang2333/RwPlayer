@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
@@ -39,6 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @OptIn(UnstableApi::class)
 class SubtitleAssController(
     memoryTier: String = "standard",
+    private val forceStandardMode: Boolean = false,
 ) {
     companion object {
         private const val TAG = "SubtitleAssController"
@@ -89,19 +91,24 @@ class SubtitleAssController(
     private var subtitleParserFactory: AssSubtitleParserFactory? = null
 
     init {
-        runCatching {
-            val handler = AssHandler(
-                renderType = AssRenderType.OVERLAY_CANVAS,
-                config = AssHandlerConfig(
-                    glyphSize = DEFAULT_GLYPH_SIZE,
-                    cacheSize = cacheSizeMb,
-                    maxRenderPixels = MAX_RENDER_PIXELS_1080P,
-                ),
-            )
-            assHandler = handler
-            subtitleParserFactory = AssSubtitleParserFactory(handler)
-        }.onFailure { err ->
-            degrade("init", err)
+        if (forceStandardMode) {
+            assDisabled.set(true)
+            lastDegradeReason = "forced_standard_fallback"
+        } else {
+            runCatching {
+                val handler = AssHandler(
+                    renderType = AssRenderType.OVERLAY_CANVAS,
+                    config = AssHandlerConfig(
+                        glyphSize = DEFAULT_GLYPH_SIZE,
+                        cacheSize = cacheSizeMb,
+                        maxRenderPixels = MAX_RENDER_PIXELS_1080P,
+                    ),
+                )
+                assHandler = handler
+                subtitleParserFactory = AssSubtitleParserFactory(handler)
+            }.onFailure { err ->
+                degrade("init", err)
+            }
         }
     }
 
@@ -183,7 +190,12 @@ class SubtitleAssController(
      * 若 `createExtractors()` 时因反射/Media3 版本差异失败，立即降级回标准 `DefaultExtractorsFactory`。
      */
     fun createMediaSourceFactory(context: Context): MediaSource.Factory {
-        val dataSourceFactory = DefaultDataSource.Factory(context)
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(30_000)
+            .setAllowCrossProtocolRedirects(true)
+            .setUserAgent("RwPlayer-TV/Media3")
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
         val fallbackExtractors = DefaultExtractorsFactory()
         val handler = assHandler
         val parserFactory = subtitleParserFactory

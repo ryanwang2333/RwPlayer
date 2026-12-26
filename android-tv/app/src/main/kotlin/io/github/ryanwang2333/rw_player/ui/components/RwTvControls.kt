@@ -51,11 +51,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,9 +69,6 @@ import androidx.tv.material3.Text
 import io.github.ryanwang2333.rw_player.ui.focus.LocalRwTvRowNav
 import kotlinx.coroutines.launch
 
-/**
- * 编辑态按键语义（纯 Kotlin，便于 JVM 单元测试覆盖）。
- */
 enum class TvEditKey {
     BACK,
     ESCAPE,
@@ -81,9 +79,6 @@ enum class TvEditKey {
     OTHER,
 }
 
-/**
- * 编辑态下按键处理动作。
- */
 enum class TvEditKeyAction {
     NONE,
     EXIT_STAY,
@@ -92,19 +87,12 @@ enum class TvEditKeyAction {
     EXIT_CONFIRM,
 }
 
-/**
- * 编辑态退出策略（纯 Kotlin）：
- * 明确区分「方向键直切相邻行（禁止回焦自身防绿→蓝闪变）」与「原地退出（焦点归还自身外层浏览态）」。
- */
 data class TvEditExitPlan(
     val shouldExit: Boolean,
     val returnFocusToSelf: Boolean,
-    val moveDirection: Int, // -1 = Up, +1 = Down, 0 = Stay
+    val moveDirection: Int,
 )
 
-/**
- * 纯函数：判定编辑态下的按键是否需要退出编辑态及退出后移焦方向。
- */
 fun resolveTvEditKeyAction(
     key: TvEditKey,
     isKeyDown: Boolean,
@@ -119,31 +107,21 @@ fun resolveTvEditKeyAction(
     }
 }
 
-/**
- * 纯函数：给出无闪焦退出计划。
- */
 fun planTvEditExit(action: TvEditKeyAction): TvEditExitPlan = when (action) {
-    TvEditKeyAction.EXIT_MOVE_UP -> TvEditExitPlan(
-        shouldExit = true,
-        returnFocusToSelf = false,
-        moveDirection = -1,
-    )
-    TvEditKeyAction.EXIT_MOVE_DOWN -> TvEditExitPlan(
-        shouldExit = true,
-        returnFocusToSelf = false,
-        moveDirection = 1,
-    )
-    TvEditKeyAction.EXIT_STAY, TvEditKeyAction.EXIT_CONFIRM -> TvEditExitPlan(
-        shouldExit = true,
-        returnFocusToSelf = true,
-        moveDirection = 0,
-    )
-    TvEditKeyAction.NONE -> TvEditExitPlan(
-        shouldExit = false,
-        returnFocusToSelf = false,
-        moveDirection = 0,
-    )
+    TvEditKeyAction.EXIT_MOVE_UP -> TvEditExitPlan(true, returnFocusToSelf = false, moveDirection = -1)
+    TvEditKeyAction.EXIT_MOVE_DOWN -> TvEditExitPlan(true, returnFocusToSelf = false, moveDirection = 1)
+    TvEditKeyAction.EXIT_STAY, TvEditKeyAction.EXIT_CONFIRM -> TvEditExitPlan(true, returnFocusToSelf = true, moveDirection = 0)
+    TvEditKeyAction.NONE -> TvEditExitPlan(false, returnFocusToSelf = false, moveDirection = 0)
 }
+
+/**
+ * 纯函数：当整个输入框子树失去焦点（`!subtreeHasFocus`）时，无条件强制清除编辑态，
+ * 彻底杜绝「编辑态绿框」与「其他栏位蓝框」同时残留。
+ */
+fun resolveEditingOnSubtreeFocusChange(
+    currentlyEditing: Boolean,
+    subtreeHasFocus: Boolean,
+): Boolean = if (!subtreeHasFocus) false else currentlyEditing
 
 private fun Key.toTvEditKey(): TvEditKey = when (this) {
     Key.Back -> TvEditKey.BACK
@@ -155,9 +133,6 @@ private fun Key.toTvEditKey(): TvEditKey = when (this) {
     else -> TvEditKey.OTHER
 }
 
-/**
- * 首页双击返回防误退状态机（纯 Kotlin，默认 2000ms 时间窗）。
- */
 class DoubleBackExitTracker(
     val windowMs: Long = DEFAULT_WINDOW_MS,
 ) {
@@ -165,10 +140,7 @@ class DoubleBackExitTracker(
         const val DEFAULT_WINDOW_MS = 2_000L
     }
 
-    enum class Result {
-        SHOW_PROMPT,
-        EXIT,
-    }
+    enum class Result { SHOW_PROMPT, EXIT }
 
     private var lastBackTimestampMs: Long? = null
 
@@ -196,25 +168,22 @@ private val DefaultFocusAccent = Color(0xFF38BDF8)
 private val DefaultEditAccent = Color(0xFF34D399)
 private val DefaultTextPrimary = Color(0xFFF1F5F9)
 private val DefaultTextSecondary = Color(0xFF94A3B8)
-private val DefaultPlaceholder = Color(0xFF475569)
 private val DefaultToastBg = Color(0xE6141A26)
 
 /**
- * 定型版纯遥控器两段式防锁死 TV 输入框：
- * - 修复 Bug A（进入编辑态首按钮闪烁）：外层焦点容器节点**常驻不卸载**；
- *   先挂载 `BasicTextField` 并等待其真正获取焦点后，再关闭外层锚点 `canFocus`，杜绝 1 帧焦点真空期。
- * - 修复 Bug B（按 ↑ / ↓ 离开编辑态先绿变蓝再切走）：区分退出路径——
- *   方向键离场时**严禁回焦自身**，直接同步切换至相邻行槽位 `FocusRequester`（来自 `LocalRwTvRowNav`）；
- *   只有 `Back`/`Escape`/`Enter`/`ImeAction.Done` 才原地回焦外层浏览态。
- * - 修复光标不可见：显式高对比度亮色 `SolidColor` 光标画笔，获焦后才拉起输入法。
+ * 极简定型版纯遥控器两段式 TV 输入框（Step 2.1）：
+ * - 零右上角提示文字、零示例占位符，仅凭边框色与亮色光标区分状态；
+ * - 根容器监听 `onFocusChanged`：一旦 `!state.hasFocus`，立刻强制复位 `isEditing = false`，
+ *   彻底根治「焦点切走后原栏位残留绿框」；
+ * - 进入编辑态自动将光标置于文本末尾（便于 `https://` 预填直接续写或退格修改）。
  */
 @Composable
 fun RwTvTextField(
     label: String,
     value: String,
-    placeholder: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    placeholder: String = "",
     isPassword: Boolean = false,
     focusAccent: Color = DefaultFocusAccent,
     upTarget: FocusRequester? = null,
@@ -236,10 +205,23 @@ fun RwTvTextField(
     var inputFocused by remember { mutableStateOf(false) }
     var suppressEnterUpUntilMs by remember { mutableLongStateOf(0L) }
     var lastExitPlanReturnToSelf by remember { mutableStateOf(false) }
+    var fieldValue by remember {
+        mutableStateOf(TextFieldValue(text = value, selection = TextRange(value.length)))
+    }
+
+    LaunchedEffect(value) {
+        if (fieldValue.text != value) {
+            fieldValue = TextFieldValue(
+                text = value,
+                selection = TextRange(value.length),
+            )
+        }
+    }
 
     fun enterEditing() {
         if (isEditing) return
         if (SystemClock.elapsedRealtime() < suppressEnterUpUntilMs) return
+        fieldValue = TextFieldValue(text = value, selection = TextRange(value.length))
         lastExitPlanReturnToSelf = false
         isEditing = true
     }
@@ -251,25 +233,21 @@ fun RwTvTextField(
         }
         keyboardController?.hide()
         lastExitPlanReturnToSelf = plan.returnFocusToSelf
+        inputFocused = false
+        isEditing = false
 
         if (!plan.returnFocusToSelf && plan.moveDirection != 0) {
-            // 方向键直切相邻行：绝不回焦自身，防止绿 -> 蓝闪烁
             val target = if (plan.moveDirection < 0) resolvedUp else resolvedDown
             if (target != null && target !== FocusRequester.Default) {
                 runCatching { target.requestFocus() }
-                isEditing = false
             } else {
-                // 无显式相邻槽位时先释放编辑态，下一帧直接 moveFocus
-                isEditing = false
                 scope.launch {
                     withFrameNanos { }
                     val dir = if (plan.moveDirection < 0) FocusDirection.Up else FocusDirection.Down
                     runCatching { focusManager.moveFocus(dir) }
                 }
             }
-        } else {
-            // 原地退出：立即将焦点归还自身外层常驻容器（此时节点仍在树上）
-            isEditing = false
+        } else if (plan.returnFocusToSelf) {
             scope.launch {
                 withFrameNanos { }
                 runCatching { outerFocusRequester.requestFocus() }
@@ -277,7 +255,6 @@ fun RwTvTextField(
         }
     }
 
-    // 编辑态挂载后，等待 BasicTextField 就绪再移交焦点并唤起软键盘
     LaunchedEffect(isEditing) {
         onEditingChange(isEditing)
         if (isEditing) {
@@ -297,9 +274,7 @@ fun RwTvTextField(
     }
 
     DisposableEffect(Unit) {
-        onDispose {
-            onEditingChange(false)
-        }
+        onDispose { onEditingChange(false) }
     }
 
     BackHandler(enabled = isEditing) {
@@ -322,36 +297,28 @@ fun RwTvTextField(
         value
     }
 
+    // 根容器监听整个子树焦点：一旦焦点离开本输入框（含切到其他字段），无条件立即复位编辑态
     Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { focusState ->
+                val nextEditing = resolveEditingOnSubtreeFocusChange(isEditing, focusState.hasFocus)
+                if (!nextEditing && isEditing) {
+                    isEditing = false
+                    inputFocused = false
+                    lastExitPlanReturnToSelf = false
+                    keyboardController?.hide()
+                }
+            },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                color = if (isEditing) DefaultEditAccent else DefaultTextSecondary,
-                fontSize = 11.sp,
-            )
-            val statusBadge = when {
-                isEditing -> "编辑中"
-                outerFocused -> "确定编辑"
-                else -> ""
-            }
-            if (statusBadge.isNotEmpty()) {
-                Text(
-                    text = statusBadge,
-                    color = if (isEditing) DefaultEditAccent else focusAccent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
+        Text(
+            text = label,
+            color = if (isEditing) DefaultEditAccent else DefaultTextSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+        )
 
-        // 外层容器常驻不卸载，彻底根治切换 isEditing 时的焦点真空闪跳
         val shape = RoundedCornerShape(8.dp)
         Box(
             modifier = Modifier
@@ -369,7 +336,7 @@ fun RwTvTextField(
                     shape = shape,
                 ),
         ) {
-            // 常驻浏览态焦点锚点：仅当内部输入框真正获焦后才让出焦点资格（零真空帧）
+            // 常驻焦点锚点，消除切换编辑态时的焦点真空闪烁
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -399,31 +366,25 @@ fun RwTvTextField(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
             ) {
                 if (!isEditing) {
                     Text(
-                        text = displayValue.ifEmpty { placeholder },
-                        color = if (displayValue.isEmpty()) DefaultPlaceholder else DefaultTextPrimary,
-                        fontSize = 13.sp,
-                        fontFamily = FontFamily.Monospace,
+                        text = if (displayValue.isNotEmpty()) displayValue else placeholder,
+                        color = if (displayValue.isEmpty()) Color(0xFF475569) else DefaultTextPrimary,
+                        fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 } else {
-                    if (value.isEmpty()) {
-                        Text(
-                            text = placeholder,
-                            color = DefaultPlaceholder,
-                            fontSize = 13.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                     BasicTextField(
-                        value = value,
-                        onValueChange = onValueChange,
+                        value = fieldValue,
+                        onValueChange = { next ->
+                            fieldValue = next
+                            if (next.text != value) {
+                                onValueChange(next.text)
+                            }
+                        },
                         singleLine = true,
                         visualTransformation = if (isPassword) {
                             PasswordVisualTransformation()
@@ -432,10 +393,8 @@ fun RwTvTextField(
                         },
                         textStyle = TextStyle(
                             color = DefaultTextPrimary,
-                            fontSize = 13.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontSize = 14.sp,
                         ),
-                        // 高对比度亮色常亮光标画笔
                         cursorBrush = SolidColor(Color(0xFF6EE7B7)),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
@@ -473,9 +432,6 @@ fun RwTvTextField(
     }
 }
 
-/**
- * 统一规范化 TV 操作按钮（基于 `androidx.tv:tv-material:1.1.0`）。
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun RwTvActionButton(
@@ -517,9 +473,6 @@ fun RwTvActionButton(
     }
 }
 
-/**
- * 暗黑影院风底部浮动提示胶囊（替代不稳定的系统 Toast，严格不抢占焦点）。
- */
 @Composable
 fun RwFloatingHintPill(
     visible: Boolean,
