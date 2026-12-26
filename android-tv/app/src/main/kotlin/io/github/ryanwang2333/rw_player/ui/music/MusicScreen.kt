@@ -27,8 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -80,7 +80,6 @@ fun MusicScreen(
     onRefresh: () -> Unit,
 ) {
     val toggleFocus = remember { FocusRequester() }
-    val firstTrackFocus = remember { FocusRequester() }
 
     LaunchedEffect(focusSignal) {
         withFrameNanos { }
@@ -211,14 +210,11 @@ fun MusicScreen(
                 )
             }
 
-            // 播控按钮排
+            // 播控按钮排（不硬绑下方 LazyColumn 第 0 项，防止列表滚动回收后悬空卡死）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusGroup()
-                    .focusProperties {
-                        if (tracks.isNotEmpty()) down = firstTrackFocus
-                    },
+                    .focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -277,6 +273,7 @@ fun MusicScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .focusRestorer()
                     .focusGroup(),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -290,10 +287,6 @@ fun MusicScreen(
                         onClick = { onPlayTrackAt(idx) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .let { m -> if (idx == 0) m.focusRequester(firstTrackFocus) else m }
-                            .focusProperties {
-                                if (idx == 0) up = toggleFocus
-                            }
                             .onPreviewKeyEvent { ev ->
                                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
                                     onExitLeft()

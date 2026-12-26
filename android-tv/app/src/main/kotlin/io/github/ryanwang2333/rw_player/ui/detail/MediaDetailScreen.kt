@@ -31,8 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -84,8 +84,6 @@ fun MediaDetailScreen(
 
     val playBtnFocus = remember { FocusRequester() }
     val extBtnFocus = remember { FocusRequester() }
-    val firstSeasonFocus = remember { FocusRequester() }
-    val firstEpisodeFocus = remember { FocusRequester() }
 
     LaunchedEffect(item.id) {
         withFrameNanos { }
@@ -242,17 +240,9 @@ fun MediaDetailScreen(
 
                             Spacer(modifier = Modifier.height(2.dp))
 
-                            // 主操作排（进入详情页自动聚焦「立即播放」）
+                            // 主操作排（进入详情页自动聚焦「立即播放」；不硬绑下方 LazyRow 第 0 项，防止横滑回收后卡死）
                             Row(
-                                modifier = Modifier
-                                    .focusGroup()
-                                    .focusProperties {
-                                        down = when {
-                                            seasons.size > 1 -> firstSeasonFocus
-                                            activeSeason != null && activeSeason.episodes.isNotEmpty() -> firstEpisodeFocus
-                                            else -> FocusRequester.Cancel
-                                        }
-                                    },
+                                modifier = Modifier.focusGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 DetailPrimaryButton(
@@ -301,25 +291,18 @@ fun MediaDetailScreen(
                             LazyRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .focusGroup()
-                                    .focusProperties {
-                                        up = playBtnFocus
-                                        if (activeSeason != null && activeSeason.episodes.isNotEmpty()) {
-                                            down = firstEpisodeFocus
-                                        }
-                                    },
+                                    .focusRestorer()
+                                    .focusGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 itemsIndexed(seasons) { idx, season ->
                                     val selected = idx == selectedSeasonIdx
                                     Surface(
                                         onClick = { selectedSeasonIdx = idx },
-                                        modifier = Modifier
-                                            .let { m -> if (idx == 0) m.focusRequester(firstSeasonFocus) else m }
-                                            .rwHorizontalBoundary(
-                                                isFirst = idx == 0,
-                                                isLast = idx == seasons.lastIndex,
-                                            ),
+                                        modifier = Modifier.rwHorizontalBoundary(
+                                            isFirst = idx == 0,
+                                            isLast = idx == seasons.lastIndex,
+                                        ),
                                         shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(999.dp)),
                                         colors = ClickableSurfaceDefaults.colors(
                                             containerColor = if (selected) RwTvColors.Accent else RwTvColors.SurfaceLow,
@@ -383,10 +366,8 @@ fun MediaDetailScreen(
                             LazyRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .focusGroup()
-                                    .focusProperties {
-                                        up = if (seasons.size > 1) firstSeasonFocus else playBtnFocus
-                                    },
+                                    .focusRestorer()
+                                    .focusGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 itemsIndexed(
@@ -395,12 +376,10 @@ fun MediaDetailScreen(
                                 ) { idx, ep ->
                                     EpisodeCard(
                                         episode = ep,
-                                        modifier = Modifier
-                                            .let { m -> if (idx == 0) m.focusRequester(firstEpisodeFocus) else m }
-                                            .rwHorizontalBoundary(
-                                                isFirst = idx == 0,
-                                                isLast = idx == activeSeason.episodes.lastIndex,
-                                            ),
+                                        modifier = Modifier.rwHorizontalBoundary(
+                                            isFirst = idx == 0,
+                                            isLast = idx == activeSeason.episodes.lastIndex,
+                                        ),
                                         onClick = { onPlayEpisode(item, activeSeason, ep) },
                                     )
                                 }

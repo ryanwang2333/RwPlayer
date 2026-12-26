@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -105,6 +106,9 @@ fun HomeMoviesScreen(
     val heroDetailFocus = remember { FocusRequester() }
     val emptyBtnFocus = remember { FocusRequester() }
     val posterRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val firstSectionKey = sections.firstOrNull()?.let { s ->
+        s.items.firstOrNull()?.let { "${s.id}:${it.id}" }
+    }
 
     fun reqFor(key: String): FocusRequester = posterRequesters.getOrPut(key) { FocusRequester() }
 
@@ -114,7 +118,10 @@ fun HomeMoviesScreen(
         when {
             sections.isEmpty() -> runCatching { emptyBtnFocus.requestFocus() }
             !restorePosterKey.isNullOrBlank() && posterRequesters.containsKey(restorePosterKey) -> {
-                runCatching { posterRequesters[restorePosterKey]?.requestFocus() }.onFailure {
+                val restored = runCatching {
+                    posterRequesters[restorePosterKey]?.requestFocus()
+                }.isSuccess
+                if (!restored) {
                     runCatching { heroPlayFocus.requestFocus() }
                 }
             }
@@ -174,8 +181,11 @@ fun HomeMoviesScreen(
         return
     }
 
-    val firstSectionKey = sections.firstOrNull()?.let { s ->
-        s.items.firstOrNull()?.let { "${s.id}:${it.id}" }
+    val activeHeroPosterKey = remember(activeHero?.id, sections) {
+        val heroId = activeHero?.id ?: return@remember ""
+        sections.firstOrNull()?.items?.firstOrNull { it.id == heroId }?.let {
+            "${sections.first().id}:${it.id}"
+        } ?: firstSectionKey.orEmpty()
     }
 
     ProvideRwTvPivotScroll {
@@ -197,10 +207,9 @@ fun HomeMoviesScreen(
                         authOriginUrl = catalog.catalogUrl,
                         playFocus = heroPlayFocus,
                         detailFocus = heroDetailFocus,
-                        downTarget = firstSectionKey?.let { reqFor(it) },
                         onExitLeft = onExitLeft,
                         onPlay = { onQuickPlay(activeHero!!) },
-                        onDetail = { onOpenDetail(activeHero!!, firstSectionKey ?: "") },
+                        onDetail = { onOpenDetail(activeHero!!, activeHeroPosterKey) },
                     )
                 }
             }
@@ -236,6 +245,7 @@ fun HomeMoviesScreen(
                         LazyRow(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .focusRestorer()
                                 .focusGroup(),
                             contentPadding = PaddingValues(horizontal = 36.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -248,7 +258,6 @@ fun HomeMoviesScreen(
                                 val posterUrl = catalog.resolveImageUrl(item.poster)
                                 val isFirstInRow = idx == 0
                                 val isLastInRow = idx == section.items.lastIndex
-                                val upTarget = if (sectionIdx == 0) heroPlayFocus else null
 
                                 MoviePosterCard(
                                     item = item,
@@ -258,9 +267,6 @@ fun HomeMoviesScreen(
                                     authOriginUrl = catalog.catalogUrl,
                                     modifier = Modifier
                                         .focusRequester(reqFor(posterKey))
-                                        .focusProperties {
-                                            if (upTarget != null) up = upTarget
-                                        }
                                         .onPreviewKeyEvent { ev ->
                                             if (ev.type == KeyEventType.KeyDown) {
                                                 when {
@@ -301,7 +307,6 @@ private fun HeroSpotlightBanner(
     authOriginUrl: String?,
     playFocus: FocusRequester,
     detailFocus: FocusRequester,
-    downTarget: FocusRequester?,
     onExitLeft: () -> Unit,
     onPlay: () -> Unit,
     onDetail: () -> Unit,
@@ -400,12 +405,9 @@ private fun HeroSpotlightBanner(
 
             Spacer(modifier = Modifier.height(4.dp))
 
+            // 不再硬绑 LazyRow 第 0 号子项，避免第 0 项横滑被回收后形成悬空 FocusRequester 导致无法向下滑动
             Row(
-                modifier = Modifier
-                    .focusGroup()
-                    .focusProperties {
-                        if (downTarget != null) down = downTarget
-                    },
+                modifier = Modifier.focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
