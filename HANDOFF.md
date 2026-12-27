@@ -27,7 +27,6 @@
   - `android-tv`：`testDebugUnitTest` `36/36 passed`（含 `Step4ClosingUnitTest` 10 项，0 failures/errors/skipped）、`lintDebug` `0 error`、`assembleRelease` `BUILD SUCCESSFUL`（Kotlin 零报错零警告）
   - 边界检查：`android-tv/` Kotlin 源码 `io.flutter` 命中数为 `0`
   - **MuMu 模拟器实测（`127.0.0.1:16416`）**：完成全部核心页面（电影墙/搜索/剧集/动漫/音乐/收藏/历史/文件目录/设置扫码与高级面板/诊断）与真实视频（1080P H.264、4.90–8.42 MB/s 代理分片流、硬件解码、0 丢帧、HUD 统计、倍速抽屉）、无损 FLAC 音乐播放验收，全程 **0 崩溃 / 0 ANR**。
-- **工作区未跟踪文件**：除本轮新增 Kotlin 源码与单测外，根目录仅保留原有 `RwPlayer Android TV 移植调研.md`（严禁暂存/提交/删除）。
 
 ---
 
@@ -87,7 +86,7 @@ $apk = "C:\Users\Willard\Desktop\RwPlayer\android-tv\app\build\outputs\apk\relea
 
 ## 4. 后续建议收尾与实机验证项
 
-- [ ] **Git 提交整理**：确认工作区变动无误后按专题提交至 `feat/android-tv-native`（切勿暂存 `RwPlayer Android TV 移植调研.md`、`*.jks`、`key.properties`、`*.apk`、`*.so`）。
+- [ ] **Git 提交整理**：确认工作区变动无误后按专题提交至 `feat/android-tv-native`（切勿暂存 `*.jks`、`key.properties`、`*.apk`、`*.so`）。
 - [ ] **物理电视 / 电视盒子真机回归**：在真机（如 Sony / LG / 小米 / Apple-TV 类硬件盒子的 Android TV 设备）上重点补验：
   - **扫码配对实测**：同局域网手机浏览器扫码 `LanPairingServer` 页面回传配置至 TV（`http://10.0.2.15:...` 在模拟器 NAT 下不可由外部手机直连，需在真实局域网 Wi-Fi/有线网段实测）。
   - **4K HDR / Dolby Vision / SSA-ASS 复杂特效字幕与 AFR 刷新率切换** 真机硬解表现与音画直通（MuMu 模拟器仅报告 `SDR / 60Hz / PCM`）。
@@ -97,7 +96,7 @@ $apk = "C:\Users\Willard\Desktop\RwPlayer\android-tv\app\build\outputs\apk\relea
 
 ## 5. 硬性工程约束与红线
 
-1. **仓库边界**：严禁暂存/提交/删除 `RwPlayer Android TV 移植调研.md`、`*.so`、`*.jks`、`*.keystore`、`key.properties`、`*.apk`；除经用户确认的跨端导航对齐改动外，保持 `app/` 最小化只读基线。
+1. **仓库边界**：严禁暂存/提交/删除 `*.so`、`*.jks`、`*.keystore`、`key.properties`、`*.apk`；除经用户确认的跨端导航对齐改动外，保持 `app/` 最小化只读基线。
 2. **Android TV 技术红线**：
    - 仅产出 `arm64-v8a` 与 `armeabi-v7a` 双 ABI（严禁 `x86`/`x86_64`/`libmpv`），`arm64-v8a` 全部 `.so` 与 Release APK 须满足 16 KB 页对齐。
    - Jellyfin `media3-ffmpeg-decoder:1.9.0+1` 严格使用 `EXTENSION_RENDERER_MODE_ON`（严禁 `PREFER`）。
