@@ -1,5 +1,6 @@
 package io.github.ryanwang2333.rw_player
 
+import io.github.ryanwang2333.rw_player.data.AppSettings
 import io.github.ryanwang2333.rw_player.player.PlayerActivity
 import io.github.ryanwang2333.rw_player.player.PlayerBridge
 import io.github.ryanwang2333.rw_player.player.SubtitleAssController
@@ -11,18 +12,55 @@ import org.junit.Test
 
 class Step1UnitTest {
     @Test
-    fun memoryTierLimitsMatchRedLines() {
-        assertEquals(64, CoreProxyNative.poolLimitMbForTier("low"))
-        assertEquals(80, CoreProxyNative.poolLimitMbForTier("standard"))
-        assertEquals(96, CoreProxyNative.poolLimitMbForTier("high"))
+    fun memoryTierLimitsMatchUpdatedDefaults() {
+        assertEquals(128, CoreProxyNative.poolLimitMbForTier("low"))
+        assertEquals(192, CoreProxyNative.poolLimitMbForTier("standard"))
+        assertEquals(256, CoreProxyNative.poolLimitMbForTier("high"))
 
-        assertEquals(24, PlayerActivity.resolveBufferMb("low"))
-        assertEquals(32, PlayerActivity.resolveBufferMb("standard"))
-        assertEquals(48, PlayerActivity.resolveBufferMb("high"))
+        assertEquals(16L * 1024L * 1024L, CoreProxyNative.CHUNK_SIZE_BYTES)
+        assertEquals(2, CoreProxyNative.prefetchConcurrencyForTier("low"))
+        assertEquals(3, CoreProxyNative.prefetchConcurrencyForTier("standard"))
+        assertEquals(3, CoreProxyNative.prefetchConcurrencyForTier("high"))
+
+        assertEquals(64, PlayerActivity.resolveBufferMb("low"))
+        assertEquals(96, PlayerActivity.resolveBufferMb("standard"))
+        assertEquals(128, PlayerActivity.resolveBufferMb("high"))
 
         assertEquals(20, SubtitleAssController.cacheSizeMbForTier("low"))
         assertEquals(24, SubtitleAssController.cacheSizeMbForTier("standard"))
         assertEquals(32, SubtitleAssController.cacheSizeMbForTier("high"))
+
+        assertEquals(
+            io.github.peerless2012.ass.media.type.AssRenderType.OVERLAY_CANVAS,
+            SubtitleAssController.resolvePreferredRenderType(sdkInt = 28),
+        )
+        assertEquals(
+            io.github.peerless2012.ass.media.type.AssRenderType.OVERLAY_OPEN_GL,
+            SubtitleAssController.resolvePreferredRenderType(sdkInt = 29),
+        )
+
+        // Builtin lowercase font MIME returns false (handled by AssMatroskaExtractor directly)
+        assertEquals(false, SubtitleAssController.isExtraFontAttachment("a.ttf", "font/ttf"))
+        // Missing / uppercase / octet-stream font attachments are rescued
+        assertEquals(true, SubtitleAssController.isExtraFontAttachment("a.otf", "application/x-font-opentype"))
+        assertEquals(true, SubtitleAssController.isExtraFontAttachment("a.ttc", "font/collection"))
+        assertEquals(true, SubtitleAssController.isExtraFontAttachment("a.ttf", "Font/TTF"))
+        assertEquals(true, SubtitleAssController.isExtraFontAttachment("CJK.ttc", "application/octet-stream"))
+        assertEquals(false, SubtitleAssController.isExtraFontAttachment("cover.jpg", "image/jpeg"))
+    }
+
+    @Test
+    fun cacheTierOverrideResolvesProperly() {
+        assertEquals("auto", AppSettings.normalizeCacheTierOverride(""))
+        assertEquals("low", AppSettings.normalizeCacheTierOverride("LOW"))
+        assertEquals("high", AppSettings.normalizeCacheTierOverride(" high "))
+        assertEquals("auto", AppSettings.normalizeCacheTierOverride("unknown"))
+
+        assertEquals("low", AppSettings.resolveEffectiveMemoryTier("low", "auto"))
+        assertEquals("high", AppSettings.resolveEffectiveMemoryTier("low", "high"))
+        assertEquals("standard", AppSettings.resolveEffectiveMemoryTier("low", "standard"))
+        assertEquals("low", AppSettings.resolveEffectiveMemoryTier("high", "low"))
+        assertEquals("standard", AppSettings.resolveEffectiveMemoryTier("weird", "auto"))
     }
 
     @Test

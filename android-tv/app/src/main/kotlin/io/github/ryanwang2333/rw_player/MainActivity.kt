@@ -146,6 +146,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var proxyCoordinator: ProxySessionCoordinator
     private lateinit var imageLoader: ImageLoader
 
+    @Volatile
+    private var currentCacheTierOverride: String = AppSettings.CACHE_TIER_AUTO
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hideSystemBars()
@@ -169,6 +172,10 @@ class MainActivity : ComponentActivity() {
 
         val initialSettings = settingsRepository.load()
         val initialCachedCatalog = catalogRepository.loadCachedCatalog()
+        currentCacheTierOverride = initialSettings.cacheTierOverride
+        io.github.ryanwang2333.rw_player.player.SubtitleAssController.prewarmSystemFontsAsync(
+            AppSettings.resolveEffectiveMemoryTier(memoryTier, currentCacheTierOverride),
+        )
 
         setContent {
             RwPlayerCinemaTheme {
@@ -176,7 +183,10 @@ class MainActivity : ComponentActivity() {
                     initialSettings = initialSettings,
                     initialCachedCatalog = initialCachedCatalog?.catalog ?: RwCatalog(),
                     probeData = probeData,
-                    memoryTier = memoryTier,
+                    probedMemoryTier = memoryTier,
+                    onCacheTierOverrideChanged = { nextOverride ->
+                        currentCacheTierOverride = nextOverride
+                    },
                     settingsRepository = settingsRepository,
                     userLibraryRepository = userLibraryRepository,
                     openListClient = openListClient,
@@ -187,6 +197,10 @@ class MainActivity : ComponentActivity() {
                         if (AudioBridge.state.value.isPlaying) {
                             AudioBridge.pause()
                         }
+                        val effectiveTier = AppSettings.resolveEffectiveMemoryTier(
+                            memoryTier,
+                            currentCacheTierOverride,
+                        )
                         launchNativePlayer(
                             videoUrl = videoUrl,
                             title = title,
@@ -194,7 +208,7 @@ class MainActivity : ComponentActivity() {
                             mediaPath = mediaPath,
                             externalSubtitlesJson = subJson,
                             startPositionMs = startPosMs,
-                            memoryTier = memoryTier,
+                            memoryTier = effectiveTier,
                             afrMode = afrMode,
                             hdrMode = hdrMode,
                             playlistJson = playlistJson,
@@ -306,7 +320,8 @@ private fun RwTvAppShell(
     initialSettings: AppSettings,
     initialCachedCatalog: RwCatalog,
     probeData: Map<String, Any>,
-    memoryTier: String,
+    probedMemoryTier: String,
+    onCacheTierOverrideChanged: (String) -> Unit,
     settingsRepository: SettingsRepository,
     userLibraryRepository: UserLibraryRepository,
     openListClient: OpenListClient,
@@ -353,6 +368,10 @@ private fun RwTvAppShell(
         )
     }
     var savedSettings by remember { mutableStateOf(initialSettings) }
+    val memoryTier = AppSettings.resolveEffectiveMemoryTier(probedMemoryTier, savedSettings.cacheTierOverride)
+    LaunchedEffect(savedSettings.cacheTierOverride) {
+        onCacheTierOverrideChanged(savedSettings.cacheTierOverride)
+    }
     var catalog by remember { mutableStateOf(initialCachedCatalog) }
 
     var musicCurrentDir by remember { mutableStateOf(initialSettings.musicRootPath) }
@@ -1035,6 +1054,7 @@ private fun RwTvAppShell(
 
                         TvNavTab.SETTINGS -> SettingsScreen(
                             savedSettings = savedSettings,
+                            probedMemoryTier = probedMemoryTier,
                             catalogItemCount = catalog.items.size,
                             proxyRunning = proxyState.running,
                             proxyPort = proxyState.port,
@@ -1046,10 +1066,25 @@ private fun RwTvAppShell(
                             focusSignal = contentFocusSignal,
                             onExitLeft = { focusSidebarCurrent() },
                             onSaveOnly = { draft ->
+                                val prevTier = AppSettings.resolveEffectiveMemoryTier(
+                                    probedMemoryTier,
+                                    savedSettings.cacheTierOverride,
+                                )
                                 val norm = draft.normalized()
                                 settingsRepository.save(norm).onSuccess {
                                     savedSettings = it
-                                    displayHint("设置已保存")
+                                    val nextTier = AppSettings.resolveEffectiveMemoryTier(
+                                        probedMemoryTier,
+                                        it.cacheTierOverride,
+                                    )
+                                    if (nextTier != prevTier && proxyState.running) {
+                                        scope.launch(Dispatchers.IO) {
+                                            CoreProxyNative.startForMemoryTier(nextTier)
+                                        }
+                                        displayHint("性能分级已切换，代理池将在下次播片按新挡位生效")
+                                    } else {
+                                        displayHint("设置已保存")
+                                    }
                                 }.onFailure { err ->
                                     connectStatusOk = false
                                     connectStatusMsg = "保存失败：${err.message.orEmpty()}"

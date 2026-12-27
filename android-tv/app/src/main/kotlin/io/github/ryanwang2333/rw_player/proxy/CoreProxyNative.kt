@@ -9,16 +9,17 @@ import org.json.JSONObject
 
 /**
  * Rust `core-proxy` Android JNI 直连桥。
- * - 严格按 `TvCapabilityProbe` 内存分档限制分片池上限：`low = 64 MB`、`standard = 80 MB`、`high = 96 MB`；
+ * - 按有效性能分档配置分片池上限：`low = 128 MB`、`standard = 192 MB`、`high = 256 MB`；
+ * - 维持 `16 MB` 分片（减少上游请求数），显式下发 `prefetch_concurrency`（`low = 2`，`standard/high = 3`）；
  * - 加载失败或调用异常均通过返回值与 `StateFlow` 诊断字段暴露，绝不抛未捕获异常闪退；
  * - R8 必须全量保留本类及全部 `native` 方法（见 `proguard-rules.pro`）。
  */
 object CoreProxyNative {
     private const val TAG = "CoreProxyNative"
 
-    const val POOL_LOW_MB = 64
-    const val POOL_STD_MB = 80
-    const val POOL_HIGH_MB = 96
+    const val POOL_LOW_MB = 128
+    const val POOL_STD_MB = 192
+    const val POOL_HIGH_MB = 256
 
     const val CHUNK_SIZE_BYTES = 16L * 1024L * 1024L
 
@@ -68,6 +69,11 @@ object CoreProxyNative {
         else -> POOL_STD_MB
     }
 
+    fun prefetchConcurrencyForTier(memoryTier: String): Int = when (memoryTier.trim().lowercase()) {
+        "low" -> 2
+        else -> 3
+    }
+
     fun ensureLoaded(): Boolean {
         if (libLoaded) return true
         synchronized(loadLock) {
@@ -110,9 +116,11 @@ object CoreProxyNative {
             )
         }
 
+        val prefetchConcurrency = prefetchConcurrencyForTier(memoryTier)
         val configJson = JSONObject().apply {
             put("chunk_size_bytes", CHUNK_SIZE_BYTES)
             put("max_cache_bytes", poolMb.toLong() * 1024L * 1024L)
+            put("prefetch_concurrency", prefetchConcurrency)
             put("ipv4_only", true)
         }.toString()
 

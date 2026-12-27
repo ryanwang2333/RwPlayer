@@ -83,6 +83,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     savedSettings: AppSettings,
+    probedMemoryTier: String = "standard",
     catalogItemCount: Int,
     proxyRunning: Boolean,
     proxyPort: Int,
@@ -125,6 +126,7 @@ fun SettingsScreen(
     var subScale by remember(savedSettings.subtitleScale) { mutableFloatStateOf(savedSettings.subtitleScale) }
     var autoPlayNext by remember(savedSettings.autoPlayNextEpisode) { mutableStateOf(savedSettings.autoPlayNextEpisode) }
     var aspectMode by remember(savedSettings.aspectRatioMode) { mutableStateOf(savedSettings.aspectRatioMode) }
+    var cacheTierOverride by remember(savedSettings.cacheTierOverride) { mutableStateOf(savedSettings.cacheTierOverride) }
 
     var showAdvanced by remember { mutableStateOf(false) }
     var showLanPairingDialog by remember { mutableStateOf(false) }
@@ -162,6 +164,7 @@ fun SettingsScreen(
         subtitleScale = subScale,
         autoPlayNextEpisode = autoPlayNext,
         aspectRatioMode = aspectMode,
+        cacheTierOverride = cacheTierOverride,
     )
 
     val statusFocus = remember { FocusRequester() }
@@ -177,6 +180,7 @@ fun SettingsScreen(
     val advModeFocus = remember { FocusRequester() }
     val playRow1Focus = remember { FocusRequester() }
     val playRow2Focus = remember { FocusRequester() }
+    val playRow3Focus = remember { FocusRequester() }
     val musicRootFocus = remember { FocusRequester() }
     val storageRowFocus = remember { FocusRequester() }
     val aboutRowFocus = remember { FocusRequester() }
@@ -556,7 +560,7 @@ fun SettingsScreen(
                     .focusGroup()
                     .focusProperties {
                         up = playRow1Focus
-                        down = musicRootFocus
+                        down = playRow3Focus
                     },
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -612,13 +616,60 @@ fun SettingsScreen(
                 )
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusGroup()
+                    .focusProperties {
+                        up = playRow2Focus
+                        down = musicRootFocus
+                    },
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val effectiveTier = AppSettings.resolveEffectiveMemoryTier(probedMemoryTier, cacheTierOverride)
+                val tierLabel = when (cacheTierOverride) {
+                    AppSettings.CACHE_TIER_LOW -> "缓存分级: 省内存 (low)"
+                    AppSettings.CACHE_TIER_STANDARD -> "缓存分级: 标准 (standard)"
+                    AppSettings.CACHE_TIER_HIGH -> "缓存分级: 高性能 (high)"
+                    else -> "缓存分级: 自动 ($probedMemoryTier)"
+                }
+                RwTvButton(
+                    label = tierLabel,
+                    style = if (cacheTierOverride == AppSettings.CACHE_TIER_AUTO) {
+                        RwTvButtonStyle.SECONDARY
+                    } else {
+                        RwTvButtonStyle.PRIMARY
+                    },
+                    modifier = Modifier
+                        .focusRequester(playRow3Focus)
+                        .rwHorizontalBoundary(isFirst = true, isLast = true, onExitLeft = onExitLeft),
+                    onClick = {
+                        cacheTierOverride = when (cacheTierOverride) {
+                            AppSettings.CACHE_TIER_AUTO -> AppSettings.CACHE_TIER_STANDARD
+                            AppSettings.CACHE_TIER_STANDARD -> AppSettings.CACHE_TIER_HIGH
+                            AppSettings.CACHE_TIER_HIGH -> AppSettings.CACHE_TIER_LOW
+                            else -> AppSettings.CACHE_TIER_AUTO
+                        }
+                        onSaveOnly(buildDraft())
+                    },
+                )
+                val poolMb = io.github.ryanwang2333.rw_player.proxy.CoreProxyNative.poolLimitMbForTier(effectiveTier)
+                val exoMb = io.github.ryanwang2333.rw_player.player.PlayerActivity.resolveBufferMb(effectiveTier)
+                val chunkMb = io.github.ryanwang2333.rw_player.proxy.CoreProxyNative.CHUNK_SIZE_BYTES / (1024L * 1024L)
+                RwMetaBadge(
+                    text = "代理池 ${poolMb}MB · 播放缓冲 ${exoMb}MB · 分片 ${chunkMb}MB",
+                    tone = RwBadgeTone.NEUTRAL,
+                )
+            }
+
             // ========== 分组 3：存储与数据 ==========
             SectionTitle("存储与数据")
 
             RwTvTextField(
                 label = "音乐库根目录",
                 value = musicRoot,
-                upTarget = playRow2Focus,
+                upTarget = playRow3Focus,
                 downTarget = storageRowFocus,
                 onExitLeft = onExitLeft,
                 modifier = Modifier.focusRequester(musicRootFocus),

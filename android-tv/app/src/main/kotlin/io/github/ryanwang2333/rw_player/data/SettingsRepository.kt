@@ -57,6 +57,8 @@ data class AppSettings(
     val autoPlayNextEpisode: Boolean = true,
     @SerialName("aspect_ratio_mode")
     val aspectRatioMode: String = "fit",
+    @SerialName("cache_tier_override")
+    val cacheTierOverride: String = CACHE_TIER_AUTO,
 ) {
     companion object {
         const val MODE_OPENLIST_API = "openlist_api"
@@ -64,6 +66,28 @@ data class AppSettings(
         const val DEFAULT_ROOT_PATH = "/"
         const val DEFAULT_MUSIC_ROOT_PATH = "/音乐"
         const val DEFAULT_SERVER_PREFIX = "https://"
+
+        const val CACHE_TIER_AUTO = "auto"
+        const val CACHE_TIER_LOW = "low"
+        const val CACHE_TIER_STANDARD = "standard"
+        const val CACHE_TIER_HIGH = "high"
+
+        fun normalizeCacheTierOverride(raw: String): String = when (raw.trim().lowercase()) {
+            CACHE_TIER_LOW -> CACHE_TIER_LOW
+            CACHE_TIER_STANDARD -> CACHE_TIER_STANDARD
+            CACHE_TIER_HIGH -> CACHE_TIER_HIGH
+            else -> CACHE_TIER_AUTO
+        }
+
+        fun resolveEffectiveMemoryTier(probedTier: String, override: String): String {
+            val normOverride = normalizeCacheTierOverride(override)
+            if (normOverride != CACHE_TIER_AUTO) return normOverride
+            return when (probedTier.trim().lowercase()) {
+                CACHE_TIER_LOW -> CACHE_TIER_LOW
+                CACHE_TIER_HIGH -> CACHE_TIER_HIGH
+                else -> CACHE_TIER_STANDARD
+            }
+        }
 
         /** 纯 JVM 可测：校验非空且不是未填完的裸 `https://` / `http://`。 */
         fun isValidServerUrl(rawUrl: String): Boolean {
@@ -144,6 +168,7 @@ data class AppSettings(
             "16:9", "4:3", "21:9", "zoom" -> aspectRatioMode.trim().lowercase()
             else -> "fit"
         },
+        cacheTierOverride = normalizeCacheTierOverride(cacheTierOverride),
     )
 }
 

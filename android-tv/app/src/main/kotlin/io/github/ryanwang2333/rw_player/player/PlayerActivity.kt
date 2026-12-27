@@ -130,9 +130,9 @@ class PlayerActivity : ComponentActivity() {
         private const val EXIT_HINT_HIDE_MS = 2_000L
         private const val SEEK_MODE_LABEL = "PREVIOUS_SYNC"
 
-        private const val LOW_MEM_BUFFER_BYTES = 24 * 1024 * 1024
-        private const val STD_MEM_BUFFER_BYTES = 32 * 1024 * 1024
-        private const val HIGH_MEM_BUFFER_BYTES = 48 * 1024 * 1024
+        private const val LOW_MEM_BUFFER_BYTES = 64 * 1024 * 1024
+        private const val STD_MEM_BUFFER_BYTES = 96 * 1024 * 1024
+        private const val HIGH_MEM_BUFFER_BYTES = 128 * 1024 * 1024
 
         @Suppress("DEPRECATION")
         fun readLongExtraSafely(intent: Intent?, key: String, defaultValue: Long = 0L): Long {
@@ -214,6 +214,7 @@ class PlayerActivity : ComponentActivity() {
     private var assBypassed: Boolean = false
     private var hasClosed: Boolean = false
     private var wasPlayingBeforePause: Boolean = false
+    private var isCurrentSubtitleAss: Boolean = false
     private var autoTracksAppliedForCurrentMedia: Boolean = false
     private var autoNextCountdownJob: Job? = null
     private var statsPollJob: Job? = null
@@ -569,6 +570,18 @@ class PlayerActivity : ComponentActivity() {
         standardSubtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * safe)
     }
 
+    private fun updateSubtitleLayerVisibility() {
+        val useAssLayer = isCurrentSubtitleAss && assController?.isDegraded == false
+        if (useAssLayer) {
+            standardSubtitleView?.setCues(emptyList())
+            standardSubtitleView?.visibility = View.GONE
+            assViewContainer?.visibility = View.VISIBLE
+        } else {
+            standardSubtitleView?.visibility = View.VISIBLE
+            assViewContainer?.visibility = View.GONE
+        }
+    }
+
     private fun applyAspectRatioMode(mode: String) {
         if (!::aspectLayout.isInitialized) return
         when (mode.lowercase(Locale.US)) {
@@ -779,6 +792,7 @@ class PlayerActivity : ComponentActivity() {
         currentVideoDecoderName = ""
         currentAudioDecoderName = ""
         totalDroppedFrames = 0
+        isCurrentSubtitleAss = false
         autoTracksAppliedForCurrentMedia = false
 
         exoPlayer?.let { old ->
@@ -807,7 +821,7 @@ class PlayerActivity : ComponentActivity() {
 
         val targetBufferBytes = resolveTargetBufferBytes(memoryTier)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 30_000, 1_500, 3_000)
+            .setBufferDurationsMs(15_000, 30_000, 1_500, 2_000)
             .setTargetBufferBytes(targetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
@@ -841,6 +855,7 @@ class PlayerActivity : ComponentActivity() {
 
         controller.attachPlayer(player)
         controller.loadFallbackFontsAsync(this)
+        updateSubtitleLayerVisibility()
         if (controller.isDegraded && !forceStandardMode) {
             val reason = controller.lastDegradeReason.orEmpty()
             uiState.update { it.copy(statusHint = "已切换标准字幕模式") }
@@ -886,7 +901,10 @@ class PlayerActivity : ComponentActivity() {
         })
         player.addListener(object : Player.Listener {
             override fun onCues(cueGroup: CueGroup) {
-                standardSubtitleView?.setCues(cueGroup.cues)
+                val useAssLayer = isCurrentSubtitleAss && assController?.isDegraded == false
+                if (!useAssLayer) {
+                    standardSubtitleView?.setCues(cueGroup.cues)
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -897,6 +915,7 @@ class PlayerActivity : ComponentActivity() {
                     if (uiState.value.aspectRatioMode == "fit" || uiState.value.aspectRatioMode == "zoom") {
                         aspectLayout.setAspectRatio(ratio)
                     }
+                    assController?.syncVideoSize(videoSize.width, videoSize.height)
                     updateTrackMetadata(player)
                 }
             }
@@ -1158,6 +1177,16 @@ class PlayerActivity : ComponentActivity() {
         val activeSubIsAss = uiState.value.subtitleTracks.any {
             it.selected && (it.meta.contains("ssa", true) || it.meta.contains("ass", true))
         }
+        isCurrentSubtitleAss = activeSubIsAss
+        updateSubtitleLayerVisibility()
+        if (w > 0 && h > 0) {
+            assController?.syncVideoSize(w, h)
+        }
+        val pipelineBadge = if (activeSubIsAss) {
+            assController?.activePipelineLabel ?: "ASS"
+        } else {
+            null
+        }
 
         uiState.update {
             it.copy(
@@ -1170,7 +1199,7 @@ class PlayerActivity : ComponentActivity() {
                 resolutionBadge = resBadge,
                 videoCodecBadge = shortCodec,
                 hdrBadge = hdrBadge,
-                subtitleBadge = if (activeSubIsAss) "ASS" else null,
+                subtitleBadge = pipelineBadge,
                 colorSpace = colorSpace,
                 audioCodecSummary = audioSummary,
                 warningBanner = warn,
