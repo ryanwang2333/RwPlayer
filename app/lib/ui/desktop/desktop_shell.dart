@@ -140,7 +140,7 @@ class _DesktopShellState extends State<DesktopShell> {
           _catalogSyncedAt = cached.syncedAt;
         }
         _activeTab = hasCatalog
-            ? DesktopNavTab.movies
+            ? DesktopNavTab.series
             : (loaded.hasConnection
                 ? DesktopNavTab.files
                 : DesktopNavTab.settings);
@@ -970,7 +970,7 @@ class _DesktopShellState extends State<DesktopShell> {
     }
     final views = <Widget>[
       LibraryWallPage(
-        mediaType: 'movie',
+        mediaType: 'series',
         catalog: _catalog,
         progressMap: _appState.progressMap,
         globalSearchQuery: _searchQuery,
@@ -985,7 +985,7 @@ class _DesktopShellState extends State<DesktopShell> {
         onGoSettings: () => setState(() => _activeTab = DesktopNavTab.settings),
       ),
       LibraryWallPage(
-        mediaType: 'series',
+        mediaType: 'movie',
         catalog: _catalog,
         progressMap: _appState.progressMap,
         globalSearchQuery: _searchQuery,
@@ -1440,21 +1440,21 @@ class _Sidebar extends StatelessWidget {
                 ),
                 const SizedBox(height: RwSpacing.lg),
 
-                // 上区导航：电影 / 剧集 / 动漫 / 音乐
-                _NavItem(
-                  icon: Icons.movie_outlined,
-                  selectedIcon: Icons.movie_rounded,
-                  label: '电影',
-                  selected: activeTab == DesktopNavTab.movies,
-                  onTap: () => onSelectTab(DesktopNavTab.movies),
-                ),
-                const SizedBox(height: RwSpacing.xs),
+                // 上区导航：剧集 / 电影 / 动漫 / 音乐
                 _NavItem(
                   icon: Icons.tv_outlined,
                   selectedIcon: Icons.tv_rounded,
                   label: '剧集',
                   selected: activeTab == DesktopNavTab.series,
                   onTap: () => onSelectTab(DesktopNavTab.series),
+                ),
+                const SizedBox(height: RwSpacing.xs),
+                _NavItem(
+                  icon: Icons.movie_outlined,
+                  selectedIcon: Icons.movie_rounded,
+                  label: '电影',
+                  selected: activeTab == DesktopNavTab.movies,
+                  onTap: () => onSelectTab(DesktopNavTab.movies),
                 ),
                 const SizedBox(height: RwSpacing.xs),
                 _NavItem(

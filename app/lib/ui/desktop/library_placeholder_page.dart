@@ -5,8 +5,8 @@ import '../theme/rw_theme_tokens.dart';
 
 /// 桌面端导航视图枚举（与 Stitch v1 侧边栏结构一一对应）。
 enum DesktopNavTab {
-  movies,
   series,
+  movies,
   anime,
   music,
   favorites,
