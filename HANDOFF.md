@@ -8,7 +8,7 @@
 ## 1. 当前状态总览
 
 - **当前活动分支**：`feat/android-tv-native`（基线 `main` / `7980323`）
-- **最新里程碑**：已完成 **Step 4（`v0.3.0-tv` / `versionCode = 2`）全面收尾**（Commit `a75be17`），并同步完成**桌面端（`app/`）与 Android TV 端（`android-tv/`）的「剧集 / 电影」顺位互换及启动默认落「剧集」调整**
+- **最新里程碑**：已完成 **Step 4（`v0.3.0-tv` / `versionCode = 2`）全面收尾**（Commit `a75be17`），完成**桌面端（`app/`）与 Android TV 端（`android-tv/`）的「剧集 / 电影」顺位互换及启动默认落「剧集」调整**，并已统一替换全端应用图标与 Android TV Leanback Banner（基于根目录 `Logo.png` 派生 Windows `app_icon.ico`、Android TV `mipmap-*` + `drawable-xhdpi/tv_banner.png`、Flutter Android `mipmap-*` 与 iOS `AppIcon.appiconset`）且完成双端 Release 重编与 MuMu 实机验收
 - **已完成里程碑（纯原生 Android TV，Jetpack Compose for TV）**：
   - **Step 1 / 1.1**：独立 Gradle + Compose for TV 工程、`core-proxy` Android JNI 桥与双 ABI 16 KB `.so`、纯 Kotlin `StateFlow`/`SharedFlow` 音视频桥（零 `io.flutter`）、R8 保活规则、`DoubleBackExitTracker` 退出胶囊。
   - **Step 2 / 2.1 / 2.2**：全局行级拓扑焦点框架 `RwTvFocusKit`、原生数据层（Keystore AES-256-GCM 设置库、`OpenListClient`、`CatalogRepository`、`ProxySessionCoordinator`）、影院级 Compose 播放器与 `RwTvTextField`（行内纯展示 + 独立弹窗原生 `EditText`）。
@@ -19,14 +19,14 @@
     - **全页面对等重构**：新增 `SearchScreen`（全局搜索 + 远端网盘搜索）、`FavoritesScreen`、`HistoryScreen`、`FileBrowserScreen`；增强 `HomeMoviesScreen`（续播 Hero + 进度条 + 已看绿点 + 骨架屏）、`MediaDetailScreen`（续播按钮 + 收藏/定位目录 + 正/倒序 + `tmdbSeasonCounts` + 分集进度）、`MusicScreen`（网盘目录/我喜欢的音乐双页签 + 封面图 + 可聚焦进度条 + 播放模式切换 + LRC 歌词面板 + VSync 均衡器 + 侧栏迷你播放胶囊）；重做 4 分组 `SettingsScreen`（含折叠高级连接、扫码配对、离线导入导出、缓存统计/清理、自更新）与实时遥测 `DiagnosticsScreen`。
     - **播放器收尾与视觉细节打磨**：新增 `选集` / `画面比例` 焦点围栏抽屉、5 秒播完自动连播倒计时、`SubtitleMatcher` 自动选轨与目录记忆、`subtitleScale` 字幕缩放、实时代理遥测统计卡、`ActivityResultLauncher` 外部播放回传、低内存字体上限 16 MB；修复 `RwMetaBadge` 聚焦深底高对比、侧栏抽屉遮罩防透字、详情/设置/诊断首焦置顶。
 - **最新已验货 Release APK**：
-  - `c:\Users\Willard\Desktop\RwPlayer\android-tv\app\build\outputs\apk\release\app-release.apk`（`17,820,625` 字节，约 `16.99 MB`，`versionCode = 2`，`versionName = "0.3.0-tv"`）
+  - `c:\Users\Willard\Desktop\RwPlayer\android-tv\app\build\outputs\apk\release\app-release.apk`（`17,947,633` 字节，约 `17.12 MB`，`versionCode = 2`，`versionName = "0.3.0-tv"`）
   - 签名：`CN=RwPlayer, OU=TV, O=RwPlayer, L=Local, ST=Local, C=CN`（SHA-256 `70c7752a32673fdabbadaefcc179d453290f75c8eb284da8f8cd57b8393fc8e6`）
   - 二进制：`arm64-v8a` 与 `armeabi-v7a` 各 6 个未压缩 `.so`（零 `x86`/`x86_64`/`libmpv`），`zipalign -c -P 16 -v 4` 退出码 `0`，`apksigner verify` 通过
 - **当前验证基线**：
-  - `app/`（Windows 桌面端）：`flutter analyze --no-fatal-infos --no-fatal-warnings` 0 错误/0 警告、`flutter test` `116/116 passed`
+  - `app/`（Windows 桌面端）：`flutter build windows --release` 构建通过（`app/build/windows/x64/runner/Release/rw_player.exe` 已嵌入新版 `app_icon.ico`），`flutter analyze --no-fatal-infos --no-fatal-warnings` 0 错误/0 警告、`flutter test` `116/116 passed`
   - `android-tv`：`testDebugUnitTest` `36/36 passed`（含 `Step4ClosingUnitTest` 10 项，0 failures/errors/skipped）、`lintDebug` `0 error`、`assembleRelease` `BUILD SUCCESSFUL`（Kotlin 零报错零警告）
   - 边界检查：`android-tv/` Kotlin 源码 `io.flutter` 命中数为 `0`
-  - **MuMu 模拟器实测（`127.0.0.1:16416`）**：完成全部核心页面（电影墙/搜索/剧集/动漫/音乐/收藏/历史/文件目录/设置扫码与高级面板/诊断）与真实视频（1080P H.264、4.90–8.42 MB/s 代理分片流、硬件解码、0 丢帧、HUD 统计、倍速抽屉）、无损 FLAC 音乐播放验收，全程 **0 崩溃 / 0 ANR**。
+  - **MuMu 模拟器实测（`127.0.0.1:16416`）**：已覆盖安装最新 Release APK（新版桌面图标与 TV Banner 实机展示正常，冷启动直达剧集页），完成全部核心页面（剧集/电影墙/搜索/动漫/音乐/收藏/历史/文件目录/设置扫码与高级面板/诊断）与真实视频（1080P H.264、4.90–8.42 MB/s 代理分片流、硬件解码、0 丢帧、HUD 统计、倍速抽屉）、无损 FLAC 音乐播放验收，全程 **0 崩溃 / 0 ANR**。
 
 ---
 
