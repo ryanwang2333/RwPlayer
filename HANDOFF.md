@@ -7,8 +7,8 @@
 
 ## 1. 当前状态总览
 
-- **当前活动分支**：`feat/android-tv-native`（桌面端 `app/` 保持 100% 纯净未修改，基线 `main` / `7980323`）
-- **最新基线提交 + 工作区变更**：基线提交 `e687815`（Step 3.3.4），叠加当前工作区未提交的 **Step 4（`v0.3.0-tv` / `versionCode = 2`）全面收尾与桌面端能力对齐变更**（待用户确认后统一提交）
+- **当前活动分支**：`feat/android-tv-native`（基线 `main` / `7980323`）
+- **最新里程碑**：已完成 **Step 4（`v0.3.0-tv` / `versionCode = 2`）全面收尾**（Commit `a75be17`），并同步完成**桌面端（`app/`）与 Android TV 端（`android-tv/`）的「剧集 / 电影」顺位互换及启动默认落「剧集」调整**
 - **已完成里程碑（纯原生 Android TV，Jetpack Compose for TV）**：
   - **Step 1 / 1.1**：独立 Gradle + Compose for TV 工程、`core-proxy` Android JNI 桥与双 ABI 16 KB `.so`、纯 Kotlin `StateFlow`/`SharedFlow` 音视频桥（零 `io.flutter`）、R8 保活规则、`DoubleBackExitTracker` 退出胶囊。
   - **Step 2 / 2.1 / 2.2**：全局行级拓扑焦点框架 `RwTvFocusKit`、原生数据层（Keystore AES-256-GCM 设置库、`OpenListClient`、`CatalogRepository`、`ProxySessionCoordinator`）、影院级 Compose 播放器与 `RwTvTextField`（行内纯展示 + 独立弹窗原生 `EditText`）。
@@ -23,8 +23,9 @@
   - 签名：`CN=RwPlayer, OU=TV, O=RwPlayer, L=Local, ST=Local, C=CN`（SHA-256 `70c7752a32673fdabbadaefcc179d453290f75c8eb284da8f8cd57b8393fc8e6`）
   - 二进制：`arm64-v8a` 与 `armeabi-v7a` 各 6 个未压缩 `.so`（零 `x86`/`x86_64`/`libmpv`），`zipalign -c -P 16 -v 4` 退出码 `0`，`apksigner verify` 通过
 - **当前验证基线**：
+  - `app/`（Windows 桌面端）：`flutter analyze --no-fatal-infos --no-fatal-warnings` 0 错误/0 警告、`flutter test` `116/116 passed`
   - `android-tv`：`testDebugUnitTest` `36/36 passed`（含 `Step4ClosingUnitTest` 10 项，0 failures/errors/skipped）、`lintDebug` `0 error`、`assembleRelease` `BUILD SUCCESSFUL`（Kotlin 零报错零警告）
-  - 边界检查：`git diff --stat -- app/` 为空；`android-tv/` Kotlin 源码 `io.flutter` 命中数为 `0`
+  - 边界检查：`android-tv/` Kotlin 源码 `io.flutter` 命中数为 `0`
   - **MuMu 模拟器实测（`127.0.0.1:16416`）**：完成全部核心页面（电影墙/搜索/剧集/动漫/音乐/收藏/历史/文件目录/设置扫码与高级面板/诊断）与真实视频（1080P H.264、4.90–8.42 MB/s 代理分片流、硬件解码、0 丢帧、HUD 统计、倍速抽屉）、无损 FLAC 音乐播放验收，全程 **0 崩溃 / 0 ANR**。
 - **工作区未跟踪文件**：除本轮新增 Kotlin 源码与单测外，根目录仅保留原有 `RwPlayer Android TV 移植调研.md`（严禁暂存/提交/删除）。
 
@@ -55,7 +56,7 @@
 | 核心流媒体链路 | `config.rs`、`openlist.rs`、`server.rs`、`telemetry.rs`、`cache/`、`fetcher/` | 16 MB 有界分片、64 KB EOF 主尾分离、302 净化、IPv4 优先、稀疏 LRU 池、本地 `127.0.0.1` Range 服务 |
 
 ### Windows 桌面端（`app/`）
-- 本分支未做任何修改（`git diff --stat -- app/` 始终为空），仅作为只读协议与功能真源参考。
+- 本分支仅在最新收尾迭代中对 `library_placeholder_page.dart` 与 `desktop_shell.dart` 做了「剧集 / 电影」导航顺位互换及启动默认落点（`DesktopNavTab.series`）同步调整，其余核心协议（`openlist_api.dart`、`catalog_service.dart`、`catalog_models.dart`、`proxy_bridge.dart`、`music_library_service.dart`、`subtitle_matcher.dart`）保持原生对齐真源。
 
 ---
 
@@ -96,7 +97,7 @@ $apk = "C:\Users\Willard\Desktop\RwPlayer\android-tv\app\build\outputs\apk\relea
 
 ## 5. 硬性工程约束与红线
 
-1. **仓库边界**：严禁修改 `app/` 目录（`git diff -- app/` 必须为空）；严禁暂存/提交/删除 `RwPlayer Android TV 移植调研.md`、`*.so`、`*.jks`、`*.keystore`、`key.properties`、`*.apk`。
+1. **仓库边界**：严禁暂存/提交/删除 `RwPlayer Android TV 移植调研.md`、`*.so`、`*.jks`、`*.keystore`、`key.properties`、`*.apk`；除经用户确认的跨端导航对齐改动外，保持 `app/` 最小化只读基线。
 2. **Android TV 技术红线**：
    - 仅产出 `arm64-v8a` 与 `armeabi-v7a` 双 ABI（严禁 `x86`/`x86_64`/`libmpv`），`arm64-v8a` 全部 `.so` 与 Release APK 须满足 16 KB 页对齐。
    - Jellyfin `media3-ffmpeg-decoder:1.9.0+1` 严格使用 `EXTENSION_RENDERER_MODE_ON`（严禁 `PREFER`）。

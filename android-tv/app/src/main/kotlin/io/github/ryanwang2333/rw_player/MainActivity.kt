@@ -346,8 +346,8 @@ private fun RwTvAppShell(
     var currentTab by remember {
         mutableStateOf(
             when {
-                initialCachedCatalog.items.isNotEmpty() -> TvNavTab.MOVIES
-                initialSettings.isConfigured -> TvNavTab.MOVIES
+                initialCachedCatalog.items.isNotEmpty() -> TvNavTab.SERIES
+                initialSettings.isConfigured -> TvNavTab.SERIES
                 else -> TvNavTab.SETTINGS
             },
         )
@@ -581,7 +581,7 @@ private fun RwTvAppShell(
             connectStatusOk = true
             connectStatusMsg = "已连接 · 127.0.0.1:${proxyRes.port} · $catSummary · $musicSummary"
             if (switchHomeOnSuccess && catalog.items.isNotEmpty()) {
-                currentTab = TvNavTab.MOVIES
+                currentTab = TvNavTab.SERIES
                 focusCurrentContent()
             }
         } catch (t: Throwable) {
@@ -763,8 +763,8 @@ private fun RwTvAppShell(
                 detailItem = null
                 detailCloseSignal++
             }
-            currentTab != TvNavTab.MOVIES -> {
-                currentTab = TvNavTab.MOVIES
+            currentTab != TvNavTab.SERIES -> {
+                currentTab = TvNavTab.SERIES
                 focusCurrentContent(clearReturnAnchor = true)
             }
             else -> when (exitTracker.onBackPressed(SystemClock.elapsedRealtime())) {
@@ -854,7 +854,7 @@ private fun RwTvAppShell(
                             },
                         )
 
-                        TvNavTab.MOVIES, TvNavTab.SERIES, TvNavTab.ANIME -> {
+                        TvNavTab.SERIES, TvNavTab.MOVIES, TvNavTab.ANIME -> {
                             val activeMediaType = when (tab) {
                                 TvNavTab.SERIES -> "series"
                                 TvNavTab.ANIME -> "anime"

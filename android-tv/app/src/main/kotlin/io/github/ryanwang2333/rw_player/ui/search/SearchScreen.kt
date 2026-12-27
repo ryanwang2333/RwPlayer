@@ -67,8 +67,8 @@ import kotlinx.coroutines.launch
 
 private enum class SearchScope(val label: String) {
     ALL("全部"),
-    MOVIE("电影"),
     SERIES("剧集"),
+    MOVIE("电影"),
     ANIME("动漫"),
     MUSIC("音乐"),
     REMOTE("网盘搜索"),

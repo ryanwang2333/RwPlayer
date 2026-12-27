@@ -51,8 +51,8 @@ import kotlin.math.sin
 
 enum class TvNavTab(val label: String) {
     SEARCH("搜索"),
-    MOVIES("电影"),
     SERIES("剧集"),
+    MOVIES("电影"),
     ANIME("动漫"),
     MUSIC("音乐"),
     FAVORITES("收藏"),
@@ -67,7 +67,7 @@ val SIDEBAR_WIDTH = 172.dp
 /**
  * 1:1 复刻 Windows 桌面端 `desktop_shell.dart` 的固定常驻展开侧边栏：
  * - 固定宽度 `172.dp`，在 `Row` 左侧独立占位，绝不覆盖遮挡右侧主内容区；
- * - 媒体库：`搜索` / `电影` / `剧集` / `动漫` / `音乐`；
+ * - 媒体库：`搜索` / `剧集` / `电影` / `动漫` / `音乐`；
  * - 个人区：`收藏` / `历史` / `文件`；
  * - 底部区：`刷新`（动作项）/ `设置` / `诊断` + 后台音乐正在播放指示。
  */
@@ -86,8 +86,8 @@ fun RwTvSidebar(
 ) {
     val libraryTabs = listOf(
         TvNavTab.SEARCH,
-        TvNavTab.MOVIES,
         TvNavTab.SERIES,
+        TvNavTab.MOVIES,
         TvNavTab.ANIME,
         TvNavTab.MUSIC,
     )
@@ -150,7 +150,7 @@ fun RwTvSidebar(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // 上区：搜索 + 媒体库（搜索 / 电影 / 剧集 / 动漫 / 音乐）
+        // 上区：搜索 + 媒体库（搜索 / 剧集 / 电影 / 动漫 / 音乐）
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(3.dp),
