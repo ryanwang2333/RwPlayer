@@ -1,11 +1,19 @@
 package io.github.ryanwang2333.rw_player.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -25,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,41 +46,33 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
+import io.github.ryanwang2333.rw_player.ui.components.RwBadgeTone
 import io.github.ryanwang2333.rw_player.ui.components.RwFloatingHintPill
+import io.github.ryanwang2333.rw_player.ui.components.RwMetaBadge
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
+import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
+import io.github.ryanwang2333.rw_player.ui.theme.tabularTextStyle
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val OvAccent = Color(0xFF38BDF8)
-private val OvWarn = Color(0xFFFBBF24)
-private val OvDanger = Color(0xFFF87171)
-private val OvInk = Color(0xFFF8FAFC)
-private val OvInkSub = Color(0xFFCBD5E1)
-private val OvInkMuted = Color(0xFF94A3B8)
-private val OvPillBg = Color(0x47FFFFFF)
-
-private val OvTabularTime = TextStyle(
-    fontFeatureSettings = "tnum",
-    fontWeight = FontWeight.Medium,
-)
+private val OvAccent = RwTvColors.Primary
+private val OvWarn = RwTvColors.WarningSoft
+private val OvDanger = RwTvColors.ErrorStrong
+private val OvInk = RwTvColors.OnSurface
+private val OvInkSub = RwTvColors.OnSurfaceVariant
+private val OvInkMuted = RwTvColors.TextMuted
+private val OvTabularTime = tabularTextStyle(FontWeight.Medium)
 
 /**
- * 移植自 Wholphin `PlaybackOverlay.kt` + `PlaybackController.kt` + `PlaybackDebugOverlay.kt` 的顶层播放叠加层：
- * - 底层硬件 `SurfaceView` + 标准 `SubtitleView` + `AssSubtitleView(OVERLAY_CANVAS)` 完全独立零遮挡；
- * - **焦点锁定铁律**：仅在 HUD「隐藏 → 首次显示」、错误态出现、选单打开/关闭切换时触发一次 `requestFocus()`；
- *   HUD 已可见期间发生任何 `BUFFERING` / `PLAYING` / `PAUSED` 变化、进度跳动或轨道更新，严禁重新抢焦！
- * - **播停意图态**：按钮状态严格绑定 `state.showPlayButton`（对齐 Media3 `Util.shouldShowPlayButton`）。
+ * 顶层播放叠加层（统一 `#B4C5FF` 主色、VSync 驱动微光缓冲、分层滑入 HUD、播完自动连播倒计时与焦点围栏抽屉）。
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun PlaybackOverlay(
     state: PlayerOverlayState,
@@ -82,14 +81,17 @@ fun PlaybackOverlay(
     onSeekStep: (deltaMs: Long) -> Unit,
     onSeekCommit: () -> Unit,
     onSeekCancel: () -> Unit,
+    onSelectEpisode: (Int) -> Unit,
     onSelectAudioTrack: (String) -> Unit,
     onSelectSubtitleTrack: (String) -> Unit,
     onSelectSpeed: (Float) -> Unit,
+    onSelectAspect: (String) -> Unit,
     onOpenDrawer: (PlayerDrawerKind, ControlButtonId) -> Unit,
     onCloseDrawer: () -> Unit,
     onToggleStats: () -> Unit,
     onPrevEpisode: () -> Unit,
     onNextEpisode: () -> Unit,
+    onCancelAutoPlayNext: () -> Unit,
     onOpenExternal: () -> Unit,
     onRetry: () -> Unit,
     onExit: () -> Unit,
@@ -101,6 +103,7 @@ fun PlaybackOverlay(
     val playBtnFocus = buttonRequesters.getValue(ControlButtonId.PLAY_PAUSE)
     val retryBtnFocus = remember { FocusRequester() }
     val drawerFirstFocus = remember { FocusRequester() }
+    val autoNextNowFocus = remember { FocusRequester() }
 
     var liveClock by remember { mutableStateOf(currentClockText()) }
     LaunchedEffect(Unit) {
@@ -110,8 +113,6 @@ fun PlaybackOverlay(
         }
     }
 
-    // 关键修复：记录上一次 (phase, hudVisible, drawer)，严禁在 HUD 已可见期间因 phase 变动或原地点击抢焦；
-    // 关闭抽屉回到控制层时精准归还来源按钮焦点。
     var prevPhase by remember { mutableStateOf(PlaybackUiPhase.PREPARING) }
     var prevHudVisible by remember { mutableStateOf(false) }
     var prevDrawer by remember { mutableStateOf(PlayerDrawerKind.NONE) }
@@ -147,8 +148,15 @@ fun PlaybackOverlay(
         }
     }
 
+    LaunchedEffect(state.autoPlayCountdownSec != null) {
+        if (state.autoPlayCountdownSec != null) {
+            withFrameNanos { }
+            runCatching { autoNextNowFocus.requestFocus() }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // 顶部柔和告警条（例如 DV P5 不兼容）
+        // 顶部柔和告警条
         AnimatedVisibility(
             visible = !state.warningBanner.isNullOrBlank() && state.phase != PlaybackUiPhase.ERROR,
             enter = fadeIn(),
@@ -163,16 +171,17 @@ fun PlaybackOverlay(
                 fontSize = 13.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xD992400E))
+                    .background(RwTvColors.WarningBg)
+                    .border(1.dp, RwTvColors.WarningBorder, RoundedCornerShape(10.dp))
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
 
-        // 左上角极客统计卡片（含实际生效的视频/音频解码器与 Seek 模式）
+        // 左上角极客统计卡片（含 Rust core-proxy 实时遥测）
         AnimatedVisibility(
             visible = state.showStats && state.phase != PlaybackUiPhase.ERROR,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn() + scaleIn(initialScale = 0.96f),
+            exit = fadeOut() + scaleOut(targetScale = 0.96f),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = 38.dp, top = if (state.hudVisible) 96.dp else 28.dp),
@@ -180,7 +189,7 @@ fun PlaybackOverlay(
             PlaybackStatsCard(state)
         }
 
-        // 居中轻量缓冲环（缓冲期间播停按钮保持「暂停」，仅此处指示正在缓冲）
+        // 居中轻量缓冲环
         AnimatedVisibility(
             visible = state.phase == PlaybackUiPhase.BUFFERING || state.phase == PlaybackUiPhase.PREPARING,
             enter = fadeIn(),
@@ -192,7 +201,8 @@ fun PlaybackOverlay(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x880B0E14))
+                    .background(Color(0x9911131B))
+                    .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(16.dp))
                     .padding(horizontal = 24.dp, vertical = 18.dp),
             ) {
                 MinimalBufferingSpinner(modifier = Modifier.size(34.dp))
@@ -205,21 +215,21 @@ fun PlaybackOverlay(
             }
         }
 
-        // HUD 隐藏态居中短时播停指示
+        // HUD 隐藏态居中短时播停指示（带弹性缩放）
         AnimatedVisibility(
             visible = !state.hudVisible &&
                 state.phase != PlaybackUiPhase.ERROR &&
                 !state.isScrubbing &&
                 !state.centerPulseIcon.isNullOrBlank(),
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(120)) + scaleIn(tween(140), initialScale = 0.84f),
+            exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.92f),
             modifier = Modifier.align(Alignment.Center),
         ) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xB80E141F))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+                    .background(Color(0xC811131B))
+                    .border(1.dp, RwTvColors.RimBorderStrong, RoundedCornerShape(999.dp))
                     .padding(horizontal = 24.dp, vertical = 16.dp),
             ) {
                 if (state.centerPulseIcon == "pause") {
@@ -230,7 +240,7 @@ fun PlaybackOverlay(
             }
         }
 
-        // HUD 隐藏态底部防抖快退/快进预览条（Wholphin DpadSeekOverlay 风格）
+        // HUD 隐藏态底部防抖快退/快进预览条
         AnimatedVisibility(
             visible = !state.hudVisible &&
                 state.phase != PlaybackUiPhase.ERROR &&
@@ -249,44 +259,74 @@ fun PlaybackOverlay(
             )
         }
 
-        // 完整 HUD 渐变层（Wholphin 风格）
+        // 播完自动连播倒计时卡片（对齐 Windows 端 5 秒倒计时体验）
         AnimatedVisibility(
-            visible = state.hudVisible && state.phase != PlaybackUiPhase.ERROR,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.fillMaxSize(),
+            visible = state.autoPlayCountdownSec != null && state.phase != PlaybackUiPhase.ERROR,
+            enter = slideInHorizontally { it / 2 } + fadeIn(),
+            exit = slideOutHorizontally { it / 2 } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 44.dp, bottom = 128.dp),
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                // 顶部渐变遮罩
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp)
-                        .align(Alignment.TopCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0xCC070A10), Color.Transparent),
-                            ),
-                        ),
+            Column(
+                modifier = Modifier
+                    .width(340.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xEB11131B))
+                    .border(1.dp, RwTvColors.Primary.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "${state.autoPlayCountdownSec ?: 0} 秒后自动播放下一集",
+                    color = RwTvColors.Primary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = OvTabularTime,
                 )
-                // 底部渐变遮罩
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(235.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color(0xE6070A10)),
-                            ),
-                        ),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PlaybackIconPillButton(
+                        label = "立即播放",
+                        accent = RwTvColors.Primary,
+                        isActive = true,
+                        modifier = Modifier
+                            .focusRequester(autoNextNowFocus)
+                            .rwHorizontalBoundary(isFirst = true, isLast = false),
+                        onClick = onNextEpisode,
+                    )
+                    PlaybackIconPillButton(
+                        label = "取消",
+                        accent = OvInkSub,
+                        modifier = Modifier.rwHorizontalBoundary(isFirst = false, isLast = true),
+                        onClick = onCancelAutoPlayNext,
+                    )
+                }
+            }
+        }
 
-                // 顶栏：片名/副标题 + 右上角真实能力徽章与实时等宽时钟
+        // 完整 HUD 分层渐隐层（顶栏上滑 + 底栏下滑）
+        val hudActive = state.hudVisible && state.phase != PlaybackUiPhase.ERROR
+        AnimatedVisibility(
+            visible = hudActive,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 3 },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(160)) { -it / 3 },
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xD9090B11), Color.Transparent),
+                        ),
+                    ),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.TopCenter)
                         .padding(horizontal = 44.dp, vertical = 28.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top,
@@ -314,34 +354,46 @@ fun PlaybackOverlay(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(24.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        state.badges.forEach { badge ->
+                    if (state.drawer == PlayerDrawerKind.NONE) {
+                        Spacer(modifier = Modifier.width(24.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            state.badges.forEach { badge ->
+                                RwMetaBadge(text = badge, tone = RwBadgeTone.HERO)
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = badge,
-                                color = OvInk,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(OvPillBg)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                text = liveClock,
+                                color = OvInkSub,
+                                fontSize = 18.sp,
+                                style = OvTabularTime,
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = liveClock,
-                            color = OvInkSub,
-                            fontSize = 18.sp,
-                            style = OvTabularTime,
-                        )
                     }
                 }
+            }
+        }
 
-                // 底部控制区：独立防抖 SeekBar + 矢量操作排
+        AnimatedVisibility(
+            visible = hudActive,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(160)) { it / 3 },
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(235.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color(0xEB090B11)),
+                        ),
+                    ),
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -380,7 +432,7 @@ fun PlaybackOverlay(
             }
         }
 
-        // 右侧暗黑焦点选单侧栏（音轨 / 字幕 / 倍速）
+        // 右侧暗黑焦点选单侧栏（选集 / 音轨 / 字幕 / 倍速 / 画面比例）
         AnimatedVisibility(
             visible = state.drawer != PlayerDrawerKind.NONE && state.phase != PlaybackUiPhase.ERROR,
             enter = slideInHorizontally { it } + fadeIn(),
@@ -391,6 +443,10 @@ fun PlaybackOverlay(
                 drawer = state.drawer,
                 state = state,
                 firstFocus = drawerFirstFocus,
+                onSelectEpisode = {
+                    onSelectEpisode(it)
+                    onCloseDrawer()
+                },
                 onSelectAudio = {
                     onSelectAudioTrack(it)
                     onCloseDrawer()
@@ -403,11 +459,15 @@ fun PlaybackOverlay(
                     onSelectSpeed(it)
                     onCloseDrawer()
                 },
+                onSelectAspect = {
+                    onSelectAspect(it)
+                    onCloseDrawer()
+                },
                 onClose = onCloseDrawer,
             )
         }
 
-        // 透明错误恢复卡片（绝不伪装为「已暂停」）
+        // 透明错误恢复卡片
         AnimatedVisibility(
             visible = state.phase == PlaybackUiPhase.ERROR,
             enter = fadeIn(),
@@ -424,7 +484,7 @@ fun PlaybackOverlay(
                     modifier = Modifier
                         .width(560.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF141B26))
+                        .background(RwTvColors.SurfaceLow)
                         .border(1.dp, OvDanger.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
                         .padding(horizontal = 28.dp, vertical = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -462,6 +522,7 @@ fun PlaybackOverlay(
                         PlaybackIconPillButton(
                             label = "重试",
                             accent = OvAccent,
+                            isActive = true,
                             modifier = Modifier
                                 .focusRequester(retryBtnFocus)
                                 .rwHorizontalBoundary(isFirst = true, isLast = false),
@@ -483,7 +544,6 @@ fun PlaybackOverlay(
             }
         }
 
-        // 底部居中双击返回防误触提示胶囊（干净画面首次按返回键浮现 2 秒）
         RwFloatingHintPill(
             visible = state.exitHintVisible && !state.hudVisible && state.phase != PlaybackUiPhase.ERROR,
             message = state.exitHintMessage,
@@ -499,8 +559,8 @@ private fun PlaybackStatsCard(state: PlayerOverlayState) {
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xC80B0F17))
-            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+            .background(Color(0xD911131B))
+            .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(12.dp))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -530,18 +590,24 @@ private fun PlaybackStatsCard(state: PlayerOverlayState) {
         Text("寻址模式：${state.seekModeLabel} · 丢帧 ${state.droppedFrames}", color = OvInkMuted, fontSize = 11.sp)
         Text("缓冲：档位 ${state.memoryTier} · Exo ${state.cacheMb} MB", color = OvInkMuted, fontSize = 11.sp)
         Text("模式：HDR ${state.hdrMode} · AFR ${state.afrMode}", color = OvInkMuted, fontSize = 11.sp)
+        if (state.proxyTelemetrySummary.isNotBlank()) {
+            Text("代理：${state.proxyTelemetrySummary}", color = OvAccent, fontSize = 11.sp)
+        }
     }
 }
 
 @Composable
 private fun MinimalBufferingSpinner(modifier: Modifier = Modifier) {
-    var rotation by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            rotation = (rotation + 12f) % 360f
-            delay(16L)
-        }
-    }
+    val transition = rememberInfiniteTransition(label = "bufferingSpinner")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "spinnerRotation",
+    )
     Canvas(modifier = modifier) {
         drawArc(
             color = Color(0x33FFFFFF),

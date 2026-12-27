@@ -2,6 +2,7 @@ package io.github.ryanwang2333.rw_player.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -38,28 +39,22 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
+import io.github.ryanwang2333.rw_player.ui.theme.tabularTextStyle
 import kotlin.math.roundToInt
 
-private val SeekAccent = Color(0xFF38BDF8)
-private val SeekInk = Color(0xFFF8FAFC)
-private val SeekInkSub = Color(0xFFCBD5E1)
-private val SeekTabular = TextStyle(
-    fontFeatureSettings = "tnum",
-    fontWeight = FontWeight.Medium,
-)
+private val SeekAccent = RwTvColors.Primary
+private val SeekInk = RwTvColors.OnSurface
+private val SeekInkSub = RwTvColors.OnSurfaceVariant
+private val SeekTabular = tabularTextStyle(FontWeight.Medium)
 
 /**
- * 移植自 Wholphin `SeekBar.kt` + `SeekBarState.kt` + `SeekAcceleration.kt` 的纯 Compose for TV 防抖进度条：
- * - 获焦后左右方向键完全由进度条消费，支持长按加速倍率；
- * - 按键过程仅顺滑更新本地 scrubbing 预览位置与悬浮时间气泡，绝不触发高频 `seekTo`；
- * - 停止操作经过防抖窗（400ms）后或按确定键时，才由宿主执行单次 `PREVIOUS_SYNC` 关键帧寻址；
- * - 拖动期间绝不丢焦点、绝不弹回播放按钮。
+ * 纯 Compose for TV 防抖进度条（统一全站 `#B4C5FF` 主色与平滑游标放缩动效）。
  */
 @Composable
 fun PlaybackSeekBar(
@@ -90,12 +85,19 @@ fun PlaybackSeekBar(
         targetValue = if (isFocused || scrubbing) 8.dp else 4.dp,
         label = "seekBarHeight",
     )
+    val thumbRadius by animateDpAsState(
+        targetValue = if (isFocused || scrubbing) 6.5.dp else 4.dp,
+        label = "seekThumbRadius",
+    )
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (isFocused || scrubbing) 0.35f else 0f,
+        label = "seekGlowAlpha",
+    )
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // 拖动/聚焦预览时间浮泡（跟随游标横向滑动，不遮挡字幕主体）
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -122,7 +124,7 @@ fun PlaybackSeekBar(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xE6111827))
+                        .background(Color(0xE611131B))
                         .border(1.dp, SeekAccent.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
@@ -137,13 +139,13 @@ fun PlaybackSeekBar(
             }
         }
 
-        // 进度条轨道（D-Pad 左右消费 + 确认键提交/播停）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(26.dp)
                 .focusRequester(seekBarFocus)
                 .focusProperties {
+                    up = FocusRequester.Cancel
                     down = downTarget
                 }
                 .onPreviewKeyEvent { ev ->
@@ -198,7 +200,7 @@ fun PlaybackSeekBar(
                             else -> false
                         }
                         KeyEventType.KeyUp -> when (key) {
-                            Key.DirectionLeft, Key.DirectionRight -> true // 消费掉 KeyUp，交由防抖窗口或确定键单次提交
+                            Key.DirectionLeft, Key.DirectionRight -> true
                             else -> false
                         }
                         else -> false
@@ -219,7 +221,6 @@ fun PlaybackSeekBar(
                 val xStart = pad
                 val xEnd = size.width - pad
 
-                // 底轨
                 drawLine(
                     color = Color.White.copy(alpha = 0.25f),
                     start = Offset(xStart, trackY),
@@ -227,7 +228,6 @@ fun PlaybackSeekBar(
                     strokeWidth = strokePx,
                     cap = StrokeCap.Round,
                 )
-                // 缓冲轨
                 if (bufferedRatio > 0f) {
                     drawLine(
                         color = Color.White.copy(alpha = 0.55f),
@@ -237,7 +237,6 @@ fun PlaybackSeekBar(
                         cap = StrokeCap.Round,
                     )
                 }
-                // 已播/预览轨
                 val playedX = xStart + usableW * progressRatio
                 drawLine(
                     color = SeekAccent,
@@ -246,23 +245,21 @@ fun PlaybackSeekBar(
                     strokeWidth = strokePx,
                     cap = StrokeCap.Round,
                 )
-                // 游标外环与白心
-                if (isFocused || scrubbing) {
+                if (glowAlpha > 0.01f) {
                     drawCircle(
-                        color = SeekAccent.copy(alpha = 0.35f),
+                        color = SeekAccent.copy(alpha = glowAlpha),
                         radius = 11.dp.toPx(),
                         center = Offset(playedX, trackY),
                     )
                 }
                 drawCircle(
                     color = Color.White,
-                    radius = if (isFocused || scrubbing) 6.5.dp.toPx() else 4.dp.toPx(),
+                    radius = thumbRadius.toPx(),
                     center = Offset(playedX, trackY),
                 )
             }
         }
 
-        // 时间码（Wholphin 同款左当前时间、右总时长 / 剩余时间）
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -290,9 +287,6 @@ fun PlaybackSeekBar(
     }
 }
 
-/**
- * 隐藏态 D-Pad 快退/快进底部紧凑预览条（参考 Wholphin `DpadSeekOverlay.kt`）。
- */
 @Composable
 fun DpadMiniSeekOverlay(
     positionMs: Long,
@@ -311,7 +305,7 @@ fun DpadMiniSeekOverlay(
         modifier = modifier
             .fillMaxWidth(0.90f)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xC8090D14))
+            .background(Color(0xD911131B))
             .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
             .padding(horizontal = 22.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

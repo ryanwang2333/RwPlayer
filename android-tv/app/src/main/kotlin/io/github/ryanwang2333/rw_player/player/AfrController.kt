@@ -9,11 +9,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.Display
-import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import io.github.ryanwang2333.rw_player.device.TvCapabilityProbe
 import kotlin.math.abs
 
 /**
@@ -103,7 +102,10 @@ class AfrController(
             val player = boundPlayer ?: return@post
             runCatching {
                 val currentVol = player.volume
-                player.volume = currentVol
+                if (currentVol > 0.02f) {
+                    player.volume = (currentVol - 0.01f).coerceAtLeast(0f)
+                    player.volume = currentVol
+                }
                 if (player.playbackState == ExoPlayer.STATE_READY && player.playWhenReady && !player.isPlaying) {
                     player.play()
                 }
@@ -119,7 +121,7 @@ class AfrController(
         if (normalizedMode() != MODE_FORCE) return
 
         runCatching {
-            val display = resolveDisplay() ?: return
+            val display = TvCapabilityProbe.resolveDisplay(activity) ?: return
             val currentMode = display.mode ?: return
             if (originalModeId == null) {
                 originalModeId = currentMode.modeId
@@ -130,12 +132,7 @@ class AfrController(
                     it.physicalHeight == currentMode.physicalHeight
             }.ifEmpty { display.supportedModes.toList() }
 
-            val best = candidates.minByOrNull { m ->
-                val r = m.refreshRate
-                val directDiff = abs(r - videoFrameRate)
-                val doubleDiff = abs(r - videoFrameRate * 2f)
-                minOf(directDiff, doubleDiff)
-            } ?: return
+            val best = pickBestRefreshRateMode(candidates, videoFrameRate) ?: return
 
             if (best.modeId == currentAppliedModeId || best.modeId == currentMode.modeId) return
             val lp = activity.window.attributes
@@ -190,21 +187,25 @@ class AfrController(
         onRouteEvent = null
     }
 
-    @Suppress("DEPRECATION")
-    private fun resolveDisplay(): Display? {
-        return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                activity.display
-            } else {
-                val wm = activity.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-                wm?.defaultDisplay
-            }
-        }.getOrElse { err ->
-            Log.w(TAG, "resolveDisplay failed: ${err.message}")
-            runCatching {
-                val wm = activity.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-                wm?.defaultDisplay
-            }.getOrNull()
-        }
+    /**
+     * 选择最接近片源帧率 1x..5x 整数倍的刷新率模式（支持 120Hz 面板完美匹配 23.976/24fps）。
+     */
+    private fun pickBestRefreshRateMode(
+        candidates: List<android.view.Display.Mode>,
+        videoFrameRate: Float,
+    ): android.view.Display.Mode? = candidates.minByOrNull { mode ->
+        minRefreshRateScore(mode.refreshRate, videoFrameRate)
     }
+}
+
+/** 纯 JVM 可测：计算刷新率与片源帧率 1x..5x 整数倍的最优偏离度（优先精确整数倍）。 */
+internal fun minRefreshRateScore(refreshRate: Float, videoFrameRate: Float): Float {
+    if (videoFrameRate <= 1f || refreshRate <= 1f) return Float.MAX_VALUE
+    var bestDiff = Float.MAX_VALUE
+    for (mult in 1..5) {
+        val target = videoFrameRate * mult
+        val diff = abs(refreshRate - target)
+        if (diff < bestDiff) bestDiff = diff
+    }
+    return bestDiff
 }

@@ -187,3 +187,46 @@ fun ExternalPlayerIcon(color: Color, modifier: Modifier = Modifier) {
         drawPath(path = arrowHead, color = color, style = stroke)
     }
 }
+
+@Composable
+fun EpisodesIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.10f
+        for (i in 0..2) {
+            val y = h * (0.26f + i * 0.24f)
+            drawCircle(color = color, radius = w * 0.06f, center = Offset(w * 0.20f, y))
+            drawLine(
+                color = color,
+                start = Offset(w * 0.36f, y),
+                end = Offset(w * 0.84f, y),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
+@Composable
+fun AspectIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.12f, h * 0.22f),
+            size = Size(w * 0.76f, h * 0.56f),
+            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+            style = stroke,
+        )
+        drawRoundRect(
+            color = color.copy(alpha = 0.45f),
+            topLeft = Offset(w * 0.28f, h * 0.35f),
+            size = Size(w * 0.44f, h * 0.30f),
+            cornerRadius = CornerRadius(w * 0.05f, w * 0.05f),
+            style = Stroke(width = w * 0.06f),
+        )
+    }
+}

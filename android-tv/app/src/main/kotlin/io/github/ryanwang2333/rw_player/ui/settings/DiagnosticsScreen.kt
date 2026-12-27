@@ -32,7 +32,8 @@ import io.github.ryanwang2333.rw_player.player.SubtitleAssController
 import io.github.ryanwang2333.rw_player.proxy.CoreProxyNative
 import io.github.ryanwang2333.rw_player.ui.components.RwBadgeTone
 import io.github.ryanwang2333.rw_player.ui.components.RwMetaBadge
-import io.github.ryanwang2333.rw_player.ui.components.RwTvActionButton
+import io.github.ryanwang2333.rw_player.ui.components.RwTvButton
+import io.github.ryanwang2333.rw_player.ui.components.RwTvButtonStyle
 import io.github.ryanwang2333.rw_player.ui.components.RwTvTextField
 import io.github.ryanwang2333.rw_player.ui.focus.RwTvFocusColumn
 import io.github.ryanwang2333.rw_player.ui.focus.RwTvFocusRow
@@ -45,12 +46,16 @@ import io.github.ryanwang2333.rw_player.ui.image.RwImageLoader
 import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 import io.github.ryanwang2333.rw_player.ui.theme.tabularTextStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.util.Locale
 
 /**
- * 暗黑影院版硬件分档 / Rust JNI / 系统事件诊断页（无衬线 tnum 数字排版）。
+ * 暗黑影院版硬件分档 / Rust JNI / 实时代理遥测 / 系统事件诊断页：
+ * - 修复了信息卡片左键焦点陷阱与按钮禁用飞焦；
+ * - 实时轮询 `CoreProxyNative.getDiagnosticsJson()` 展示 CDN / IP / 速率 / 缓存命中率。
  */
 @Composable
 fun DiagnosticsScreen(
@@ -63,11 +68,13 @@ fun DiagnosticsScreen(
     onExitLeft: () -> Unit,
     onLaunchDirectPlayer: (url: String, subUrl: String) -> Unit,
     onLaunchExternal: (url: String) -> Unit,
+    onHint: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var videoUrl by remember { mutableStateOf("") }
     var subtitleUrl by remember { mutableStateOf("") }
     var proxyBusy by remember { mutableStateOf(false) }
+    var diagSummary by remember { mutableStateOf("暂无活跃流遥测") }
 
     val colState = rememberRwTvFocusColumnState(
         "hw_info",
@@ -80,10 +87,48 @@ fun DiagnosticsScreen(
         "clear_row",
     )
 
+    val pageScroll = rememberScrollState()
+
     LaunchedEffect(focusSignal) {
+        if (focusSignal <= 0) return@LaunchedEffect
         withFrameNanos { }
         withFrameNanos { }
-        colState.requestRow("proxy_actions")
+        colState.requestRow("hw_info")
+        withFrameNanos { }
+        withFrameNanos { }
+        if (pageScroll.value > 0) {
+            pageScroll.scrollTo(0)
+        }
+    }
+
+    LaunchedEffect(proxyState.running) {
+        while (true) {
+            if (proxyState.running) {
+                val raw = withContext(Dispatchers.IO) { CoreProxyNative.getDiagnosticsJson() }
+                runCatching {
+                    val obj = JSONObject(raw)
+                    val host = obj.optString("active_host").ifBlank { "—" }
+                    val ip = obj.optString("active_ip").ifBlank { "—" }
+                    val speedMb = obj.optLong("download_speed_bps", 0L) / (1024.0 * 1024.0)
+                    val hitPct = obj.optDouble("cache_hit_ratio", 0.0) * 100.0
+                    val bufMb = obj.optLong("buffered_bytes", 0L) / (1024.0 * 1024.0)
+                    val chunks = obj.optInt("cached_chunks", 0)
+                    diagSummary = String.format(
+                        Locale.US,
+                        "CDN %s (%s) · %.2f MB/s · 命中 %.0f%% · 缓冲 %.1f MB (%d 片)",
+                        host,
+                        ip,
+                        speedMb,
+                        hitPct,
+                        bufMb,
+                        chunks,
+                    )
+                }
+            } else {
+                diagSummary = "代理未启动"
+            }
+            delay(1_500L)
+        }
     }
 
     val totalMemBytes = (probeData["totalMemBytes"] as? Number)?.toLong() ?: 0L
@@ -105,8 +150,6 @@ fun DiagnosticsScreen(
         ?.filterValues { it }?.keys?.joinToString(", ")
         .orEmpty()
         .ifEmpty { "PCM / FFmpeg 软解" }
-
-    val pageScroll = rememberScrollState()
 
     RwTvFocusColumn(
         state = colState,
@@ -146,6 +189,7 @@ fun DiagnosticsScreen(
                 rowNav = nav,
                 accentColor = RwTvColors.Primary,
                 borderColor = RwTvColors.RimBorder,
+                onExitLeft = onExitLeft,
             ) {
                 DiagLine("总 RAM", "${"%.2f".format(Locale.US, totalMemGb)} GB · 档位 $memoryTier")
                 DiagLine(
@@ -167,6 +211,7 @@ fun DiagnosticsScreen(
                 } else {
                     RwTvColors.RimBorder
                 },
+                onExitLeft = onExitLeft,
             ) {
                 Text(
                     text = if (proxyState.running) "运行中 127.0.0.1:${proxyState.port} · 池上限 ${proxyState.poolLimitMb} MB"
@@ -174,6 +219,12 @@ fun DiagnosticsScreen(
                     color = if (proxyState.running) RwTvColors.StatusOnlineLight else RwTvColors.OnSurfaceVariant,
                     fontSize = 13.sp,
                     style = tabularTextStyle(FontWeight.Medium),
+                )
+                Text(
+                    text = diagSummary,
+                    color = RwTvColors.OnSurfaceVariant,
+                    fontSize = 12.sp,
+                    style = tabularTextStyle(FontWeight.Normal),
                 )
                 Text(
                     text = "JNI=${proxyState.libraryLoaded} · 探活=${proxyState.lastHealthOk ?: "未检测"} · 音乐=${audioState.state} ${audioState.sampleRate} Hz ${audioState.bitDepth} bit",
@@ -189,14 +240,14 @@ fun DiagnosticsScreen(
 
         RwTvFocusSlot(state, "proxy_actions") { nav ->
             RwTvFocusRow(rowNav = nav, policy = TvRowEntryPolicy.FirstItem) { firstReq ->
-                RwTvActionButton(
+                RwTvButton(
                     label = if (proxyBusy) "执行中..." else "启动代理",
-                    accent = RwTvColors.Primary,
-                    enabled = !proxyBusy,
+                    style = RwTvButtonStyle.PRIMARY,
                     modifier = Modifier
                         .focusRequester(firstReq)
                         .rwHorizontalBoundary(true, false, onExitLeft = onExitLeft),
                     onClick = {
+                        if (proxyBusy) return@RwTvButton
                         proxyBusy = true
                         scope.launch {
                             try {
@@ -205,38 +256,48 @@ fun DiagnosticsScreen(
                             } catch (t: Throwable) {
                                 CoreProxyNative.reportFailure("启动代理", t)
                                 PlayerBridge.emitError("core-proxy", t.javaClass.simpleName, t.message.orEmpty())
-                            } finally { proxyBusy = false }
+                            } finally {
+                                proxyBusy = false
+                            }
                         }
                     },
                 )
-                RwTvActionButton(
+                RwTvButton(
                     label = "健康探活",
-                    accent = RwTvColors.StatusOnline,
-                    enabled = !proxyBusy,
+                    style = RwTvButtonStyle.SECONDARY,
                     onClick = {
+                        if (proxyBusy) return@RwTvButton
                         proxyBusy = true
                         scope.launch {
                             try {
                                 val h = withContext(Dispatchers.IO) { CoreProxyNative.healthCheck() }
                                 if (!h.ok) PlayerBridge.emitError("core-proxy", "HEALTH_FAIL", h.error ?: "探活失败")
+                                else onHint("代理健康探活正常 (127.0.0.1:${h.port})")
                             } catch (t: Throwable) {
                                 CoreProxyNative.reportFailure("健康探活", t)
-                            } finally { proxyBusy = false }
+                            } finally {
+                                proxyBusy = false
+                            }
                         }
                     },
                 )
-                RwTvActionButton(
+                RwTvButton(
                     label = "重建连接池",
-                    accent = RwTvColors.Tertiary,
-                    enabled = !proxyBusy,
-                    onClick = { scope.launch(Dispatchers.IO) { CoreProxyNative.resetNetwork() } },
+                    style = RwTvButtonStyle.SECONDARY,
+                    onClick = {
+                        if (proxyBusy) return@RwTvButton
+                        scope.launch(Dispatchers.IO) { CoreProxyNative.resetNetwork() }
+                        onHint("已重建 HTTP 连接池")
+                    },
                 )
-                RwTvActionButton(
+                RwTvButton(
                     label = "停止代理",
-                    accent = RwTvColors.ErrorStrong,
-                    enabled = !proxyBusy,
+                    style = RwTvButtonStyle.DESTRUCTIVE,
                     modifier = Modifier.rwHorizontalBoundary(false, true),
-                    onClick = { scope.launch(Dispatchers.IO) { CoreProxyNative.stop() } },
+                    onClick = {
+                        if (proxyBusy) return@RwTvButton
+                        scope.launch(Dispatchers.IO) { CoreProxyNative.stop() }
+                    },
                 )
             }
         }
@@ -244,8 +305,8 @@ fun DiagnosticsScreen(
         RwTvFocusSlot(state, "video_url") {
             RwTvTextField(
                 label = "直链视频地址",
+                placeholder = "输入 http:// 或 https:// 测试视频直链",
                 value = videoUrl,
-                focusAccent = RwTvColors.Primary,
                 onExitLeft = onExitLeft,
                 onValueChange = { videoUrl = it },
             )
@@ -254,8 +315,8 @@ fun DiagnosticsScreen(
         RwTvFocusSlot(state, "sub_url") {
             RwTvTextField(
                 label = "外挂字幕地址",
+                placeholder = "可选：输入 .ass / .srt / .vtt 字幕地址",
                 value = subtitleUrl,
-                focusAccent = RwTvColors.Primary,
                 onExitLeft = onExitLeft,
                 onValueChange = { subtitleUrl = it },
             )
@@ -263,19 +324,31 @@ fun DiagnosticsScreen(
 
         RwTvFocusSlot(state, "video_actions") { nav ->
             RwTvFocusRow(rowNav = nav, policy = TvRowEntryPolicy.FirstItem) { firstReq ->
-                RwTvActionButton(
+                RwTvButton(
                     label = "内置播片",
-                    accent = RwTvColors.Primary,
+                    style = RwTvButtonStyle.PRIMARY,
                     modifier = Modifier
                         .focusRequester(firstReq)
                         .rwHorizontalBoundary(true, false, onExitLeft = onExitLeft),
-                    onClick = { onLaunchDirectPlayer(videoUrl, subtitleUrl) },
+                    onClick = {
+                        if (videoUrl.isBlank()) {
+                            onHint("请先填写直链视频地址")
+                        } else {
+                            onLaunchDirectPlayer(videoUrl, subtitleUrl)
+                        }
+                    },
                 )
-                RwTvActionButton(
+                RwTvButton(
                     label = "外部播放",
-                    accent = RwTvColors.Tertiary,
+                    style = RwTvButtonStyle.SECONDARY,
                     modifier = Modifier.rwHorizontalBoundary(false, true),
-                    onClick = { onLaunchExternal(videoUrl) },
+                    onClick = {
+                        if (videoUrl.isBlank()) {
+                            onHint("请先填写直链视频地址")
+                        } else {
+                            onLaunchExternal(videoUrl)
+                        }
+                    },
                 )
             }
         }
@@ -286,6 +359,7 @@ fun DiagnosticsScreen(
                 rowNav = nav,
                 accentColor = RwTvColors.Primary,
                 borderColor = if (playerState.lastErrorMessage != null) RwTvColors.ErrorStrong.copy(alpha = 0.6f) else RwTvColors.RimBorder,
+                onExitLeft = onExitLeft,
             ) {
                 Text(
                     text = playerState.lastEventSummary,
@@ -304,9 +378,9 @@ fun DiagnosticsScreen(
 
         RwTvFocusSlot(state, "clear_row") { nav ->
             RwTvFocusRow(rowNav = nav, policy = TvRowEntryPolicy.FirstItem) { firstReq ->
-                RwTvActionButton(
+                RwTvButton(
                     label = "清空日志",
-                    accent = RwTvColors.OnSurfaceVariant,
+                    style = RwTvButtonStyle.SECONDARY,
                     modifier = Modifier
                         .focusRequester(firstReq)
                         .rwHorizontalBoundary(true, true, onExitLeft = onExitLeft),

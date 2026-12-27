@@ -1,13 +1,22 @@
 package io.github.ryanwang2333.rw_player.ui.image
 
 import android.content.Context
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -19,13 +28,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import coil.ImageLoader
+import coil.annotation.ExperimentalCoilApi
 import coil.compose.SubcomposeAsyncImage
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import java.io.File
 import java.net.URI
 
@@ -58,9 +70,47 @@ fun resolveImageCacheQuota(memoryTier: String): ImageCacheQuota {
 }
 
 /**
- * 全局单例 Coil ImageLoader（复用 OkHttpClient、严格遵循 TV RAM 分档硬限、支持同源 Bearer Token）。
+ * 安全跨站重定向拦截器（解决 OpenListClient 禁用自动跳转导致 Coil 301/302 失败的根因）：
+ * - 手动跟随最多 5 跳 301/302/303/307/308；
+ * - 跨站重定向时强制剥离 `Authorization` / `Referer` / `Cookie` / `Origin`，严守协议红线。
+ */
+internal class SafeCrossOriginRedirectInterceptor : Interceptor {
+    companion object {
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+        private val SENSITIVE_HEADERS = listOf("Authorization", "Referer", "Cookie", "Origin")
+    }
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        var request = chain.request()
+        var response = chain.proceed(request)
+        var hops = 0
+        while (response.code in REDIRECT_CODES && hops < MAX_REDIRECTS) {
+            val location = response.header("Location")?.trim().orEmpty()
+            if (location.isEmpty()) break
+            val nextHttpUrl = request.url.resolve(location) ?: break
+            val sameOrigin = RwImageLoader.isSameOrigin(request.url.toString(), nextHttpUrl.toString())
+            response.close()
+            val nextBuilder = request.newBuilder().url(nextHttpUrl)
+            if (!sameOrigin) {
+                for (h in SENSITIVE_HEADERS) {
+                    nextBuilder.removeHeader(h)
+                }
+            }
+            request = nextBuilder.build()
+            response = chain.proceed(request)
+            hops++
+        }
+        return response
+    }
+}
+
+/**
+ * 全局单例 Coil ImageLoader（复用 OkHttpClient 连接池、独立安全重定向、严格遵循 TV RAM 分档硬限、支持同源 Bearer Token）。
  */
 object RwImageLoader {
+    private const val IMAGE_CACHE_DIR = "rw_image_cache"
+
     @Volatile
     private var instance: ImageLoader? = null
 
@@ -89,9 +139,16 @@ object RwImageLoader {
     ): ImageLoader {
         val quota = resolveImageCacheQuota(memoryTier)
         currentQuota = quota
-        val cacheDir = File(appContext.cacheDir, "rw_image_cache")
+        val cacheDir = File(appContext.cacheDir, IMAGE_CACHE_DIR)
+        // 派生独立图片客户端：开启安全跨站重定向拦截，不干扰 OpenListClient 的非重定向策略
+        val imageHttpClient = okHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(SafeCrossOriginRedirectInterceptor())
+            .build()
+
         return ImageLoader.Builder(appContext)
-            .okHttpClient(okHttpClient)
+            .okHttpClient(imageHttpClient)
             .memoryCache {
                 MemoryCache.Builder(appContext)
                     .maxSizePercent(quota.memoryMaxPercent)
@@ -106,6 +163,22 @@ object RwImageLoader {
             .crossfade(true)
             .respectCacheHeaders(false)
             .build()
+    }
+
+    fun calculateDiskCacheSizeBytes(context: Context): Long {
+        val dir = File(context.applicationContext.cacheDir, IMAGE_CACHE_DIR)
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    @OptIn(ExperimentalCoilApi::class)
+    fun clearAllCaches(context: Context, imageLoader: ImageLoader?) {
+        runCatching { imageLoader?.memoryCache?.clear() }
+        runCatching { imageLoader?.diskCache?.clear() }
+        runCatching {
+            val dir = File(context.applicationContext.cacheDir, IMAGE_CACHE_DIR)
+            if (dir.exists()) dir.deleteRecursively()
+        }
     }
 
     fun isSameOrigin(urlA: String, urlB: String): Boolean {
@@ -142,7 +215,7 @@ private fun buildSizedRequest(
 }
 
 /**
- * 2:3 电影海报图片（显式解码 ~300x450px，带暗黑优雅占位与片名/首字回退）。
+ * 2:3 电影海报图片（显式解码 ~300x450px，记忆化 ImageRequest + VSync Shimmer 占位 + 片名/首字回退）。
  */
 @Composable
 fun RwPosterImage(
@@ -159,27 +232,29 @@ fun RwPosterImage(
         PosterFallbackBox(title = title, modifier = modifier)
         return
     }
-    val req = buildSizedRequest(
-        context = context,
-        url = url,
-        widthPx = quota.posterWidthPx,
-        heightPx = quota.posterHeightPx,
-        bearerToken = bearerToken,
-        authOriginUrl = authOriginUrl,
-    )
+    val req = remember(url, quota.posterWidthPx, quota.posterHeightPx, bearerToken, authOriginUrl) {
+        buildSizedRequest(
+            context = context,
+            url = url,
+            widthPx = quota.posterWidthPx,
+            heightPx = quota.posterHeightPx,
+            bearerToken = bearerToken,
+            authOriginUrl = authOriginUrl,
+        )
+    }
     SubcomposeAsyncImage(
         model = req,
         imageLoader = imageLoader,
         contentDescription = title,
         contentScale = ContentScale.Crop,
         modifier = modifier,
-        loading = { PosterPlaceholderBox() },
+        loading = { RwShimmerBox(modifier = Modifier.fillMaxSize()) },
         error = { PosterFallbackBox(title = title, modifier = Modifier.fillMaxSize()) },
     )
 }
 
 /**
- * 16:9 横幅 Backdrop 图片（显式解码 ~1280x720px，暗黑平滑淡入）。
+ * 16:9 横幅 Backdrop 图片（显式解码 ~1280x720px，记忆化 ImageRequest + 暗黑平滑淡入）。
  */
 @Composable
 fun RwBackdropImage(
@@ -202,14 +277,16 @@ fun RwBackdropImage(
         )
         return
     }
-    val req = buildSizedRequest(
-        context = context,
-        url = url,
-        widthPx = quota.backdropWidthPx,
-        heightPx = quota.backdropHeightPx,
-        bearerToken = bearerToken,
-        authOriginUrl = authOriginUrl,
-    )
+    val req = remember(url, quota.backdropWidthPx, quota.backdropHeightPx, bearerToken, authOriginUrl) {
+        buildSizedRequest(
+            context = context,
+            url = url,
+            widthPx = quota.backdropWidthPx,
+            heightPx = quota.backdropHeightPx,
+            bearerToken = bearerToken,
+            authOriginUrl = authOriginUrl,
+        )
+    }
     SubcomposeAsyncImage(
         model = req,
         imageLoader = imageLoader,
@@ -217,7 +294,7 @@ fun RwBackdropImage(
         contentScale = ContentScale.Crop,
         alignment = Alignment.TopCenter,
         modifier = modifier,
-        loading = { Box(modifier = Modifier.fillMaxSize().background(RwTvColors.SurfaceLowest)) },
+        loading = { Box(modifier = Modifier.fillMaxSize().background(RwTvColors.CinemaStageBg)) },
         error = {
             Box(
                 modifier = Modifier
@@ -232,17 +309,32 @@ fun RwBackdropImage(
     )
 }
 
+/**
+ * 轻量 VSync 呼吸微光骨架占位（无高频重组，用于海报与骨架屏加载态）。
+ */
 @Composable
-private fun PosterPlaceholderBox() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(RwTvColors.SurfaceHigh, RwTvColors.SurfaceLow),
-                ),
-            ),
+fun RwShimmerBox(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "rwShimmer")
+    val shift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1150, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmerShift",
     )
+    val startX = -320f + 960f * shift
+    val brush = Brush.linearGradient(
+        colors = listOf(
+            RwTvColors.SurfaceLow,
+            RwTvColors.SurfaceHigh.copy(alpha = 0.85f),
+            RwTvColors.SurfaceLow,
+        ),
+        start = Offset(startX, 0f),
+        end = Offset(startX + 320f, 360f),
+    )
+    Box(modifier = modifier.background(brush))
 }
 
 @Composable

@@ -26,6 +26,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -51,23 +53,27 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.SubtitleView
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.darkColorScheme
 import io.github.ryanwang2333.rw_player.data.AppSettings
 import io.github.ryanwang2333.rw_player.data.OpenListClient
 import io.github.ryanwang2333.rw_player.data.ProxySessionCoordinator
 import io.github.ryanwang2333.rw_player.data.SettingsRepository
+import io.github.ryanwang2333.rw_player.data.SubtitleMatcher
+import io.github.ryanwang2333.rw_player.data.SubtitleTrackCandidate
+import io.github.ryanwang2333.rw_player.data.UserLibraryLogic
+import io.github.ryanwang2333.rw_player.data.UserLibraryRepository
 import io.github.ryanwang2333.rw_player.device.TvCapabilityProbe
 import io.github.ryanwang2333.rw_player.external.ExternalPlayerLauncher
+import io.github.ryanwang2333.rw_player.proxy.CoreProxyNative
+import io.github.ryanwang2333.rw_player.proxy.ProxyKeepAliveService
 import io.github.ryanwang2333.rw_player.ui.components.DoubleBackExitTracker
 import io.github.ryanwang2333.rw_player.ui.player.ControlButtonId
 import io.github.ryanwang2333.rw_player.ui.player.DebouncedSeekStateMachine
 import io.github.ryanwang2333.rw_player.ui.player.HOLD_TO_SEEK_REPEAT_START_COUNT
-import io.github.ryanwang2333.rw_player.ui.player.PlayerBackAction
 import io.github.ryanwang2333.rw_player.ui.player.PlaybackOverlay
 import io.github.ryanwang2333.rw_player.ui.player.PlaybackUiPhase
+import io.github.ryanwang2333.rw_player.ui.player.PlayerBackAction
 import io.github.ryanwang2333.rw_player.ui.player.PlayerDrawerKind
+import io.github.ryanwang2333.rw_player.ui.player.PlayerEpisodeSlot
 import io.github.ryanwang2333.rw_player.ui.player.PlayerOverlayState
 import io.github.ryanwang2333.rw_player.ui.player.TrackOption
 import io.github.ryanwang2333.rw_player.ui.player.calculateSeekAccelerationMultiplier
@@ -77,22 +83,28 @@ import io.github.ryanwang2333.rw_player.ui.player.formatShortCodecBadge
 import io.github.ryanwang2333.rw_player.ui.player.resolvePlaybackPhase
 import io.github.ryanwang2333.rw_player.ui.player.resolvePlayerBackAction
 import io.github.ryanwang2333.rw_player.ui.player.shouldScheduleHudAutoHide
+import io.github.ryanwang2333.rw_player.ui.theme.RwPlayerCinemaTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
 
 /**
- * 现代纯原生 TV 4K HDR 播放页（Step 2.3 — Wholphin 架构移植）：
- * - 底层硬件图层（`SurfaceView` + 标准 `SubtitleView` + `AssSubtitleView(OVERLAY_CANVAS)`）完全独立零遮挡；
- * - 顶层挂载移植自 Wholphin 范式的 `PlaybackOverlay`（防抖进度条、意图态播停按钮、焦点锁与暗黑选单侧栏）；
- * - 播停图标严格遵循 Media3 `Util.shouldShowPlayButton(player)`，缓冲期间绝不翻回「播放」；
- * - 显式配置 `SeekParameters.PREVIOUS_SYNC` + 400ms 防抖单次 `seekTo`，根治 Seek 花屏/马赛克；
- * - 内置一次自动 ASS 绕过重试降级与 `DefaultTrackSelector` 能力越界容错。
+ * 现代纯原生 TV 4K HDR 播放页（全量收尾版）：
+ * - 统一 `RwPlayerCinemaTheme`（`#B4C5FF` 主色 + `RwTvFocusTokens` 焦点体系）；
+ * - 选集抽屉、画面比例切换（自动/16:9/4:3/21:9/铺满）、5 秒自动连播下一集倒计时；
+ * - 智能音轨/字幕打分匹配与同目录记忆（`SubtitleMatcher`）、字幕缩放；
+ * - 外部播放器 `ActivityResultLauncher` 完整回传进度与保活服务释放；
+ * - `PREVIOUS_SYNC` 关键帧防抖寻址、一次自动 ASS 绕过降级、统计面板实时遥测。
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -169,6 +181,8 @@ class PlayerActivity : ComponentActivity() {
     private var playlistIndex: Int = -1
     private var switchingEpisode: Boolean = false
     private var settingsSnapshot: AppSettings? = null
+    private var userLibraryRepo: UserLibraryRepository? = null
+    private var openListClient: OpenListClient? = null
     private var proxyCoordinator: ProxySessionCoordinator? = null
 
     private var exoPlayer: ExoPlayer? = null
@@ -190,6 +204,7 @@ class PlayerActivity : ComponentActivity() {
     private var externalSubtitlesJson: String = ""
     private var startPositionMs: Long = 0L
 
+    private var naturalVideoRatio: Float = 16f / 9f
     private var dvP5Supported: Boolean = false
     private var currentVideoDecoderName: String = ""
     private var currentAudioDecoderName: String = ""
@@ -199,11 +214,41 @@ class PlayerActivity : ComponentActivity() {
     private var assBypassed: Boolean = false
     private var hasClosed: Boolean = false
     private var wasPlayingBeforePause: Boolean = false
+    private var autoTracksAppliedForCurrentMedia: Boolean = false
+    private var autoNextCountdownJob: Job? = null
+    private var statsPollJob: Job? = null
 
     private val trackIdToAudioSelection = mutableMapOf<String, Pair<Tracks.Group, Int>>()
     private val trackIdToSubtitleSelection = mutableMapOf<String, Pair<Tracks.Group, Int>>()
+    private val subtitleCandidatesById = mutableMapOf<String, SubtitleTrackCandidate>()
 
     private val closeAction: () -> Unit = { closeAndFinish("remote_close") }
+
+    private val externalPlayerResultLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        ProxyKeepAliveService.stop(this)
+        val parsed = ExternalPlayerLauncher.parseExternalPlayerResult(res.data)
+        if (parsed != null) {
+            userLibraryRepo?.saveWatchProgress(
+                filePath = mediaPath,
+                title = mediaTitle,
+                subtitle = mediaSubtitle,
+                positionMs = parsed.positionMs,
+                durationMs = parsed.durationMs,
+                forceCompleted = parsed.completed,
+            )
+            PlayerBridge.emitClosed(
+                mediaPath = mediaPath,
+                positionMs = parsed.positionMs,
+                durationMs = parsed.durationMs,
+                reason = if (parsed.completed) "external_completed" else "external_return",
+            )
+            if (!parsed.completed && parsed.positionMs > 0L) {
+                exoPlayer?.seekTo(parsed.positionMs)
+            }
+        }
+    }
 
     private val hideHudRunnable = Runnable {
         val st = uiState.value
@@ -248,11 +293,8 @@ class PlayerActivity : ComponentActivity() {
             mediaTitle = readStringExtraSafely(intent, EXTRA_TITLE).trim()
             mediaSubtitle = readStringExtraSafely(intent, EXTRA_SUBTITLE).trim()
             mediaPath = readStringExtraSafely(intent, EXTRA_MEDIA_PATH).trim()
-            val probe = runCatching { TvCapabilityProbe.probe(this) }.getOrDefault(emptyMap())
-            val probedTier = (probe["memoryTier"] as? String)?.trim()?.lowercase().orEmpty()
-                .ifEmpty { "standard" }
             memoryTier = readStringExtraSafely(intent, EXTRA_MEMORY_TIER).trim().lowercase()
-                .ifEmpty { probedTier }
+                .ifEmpty { "standard" }
             hdrMode = readStringExtraSafely(intent, EXTRA_HDR_MODE).trim().lowercase()
                 .ifEmpty { "auto" }
             afrMode = readStringExtraSafely(intent, EXTRA_AFR_MODE).trim().lowercase()
@@ -262,15 +304,6 @@ class PlayerActivity : ComponentActivity() {
             playlistEntries = parsePlaylistEntries(readStringExtraSafely(intent, EXTRA_PLAYLIST_JSON))
             playlistIndex = readLongExtraSafely(intent, EXTRA_PLAYLIST_INDEX, 0L).toInt()
                 .let { idx -> if (playlistEntries.isNotEmpty()) idx.coerceIn(0, playlistEntries.lastIndex) else -1 }
-            if (playlistEntries.size > 1) {
-                settingsSnapshot = runCatching { SettingsRepository(this).load() }.getOrNull()
-                proxyCoordinator = ProxySessionCoordinator(OpenListClient())
-            }
-
-            dvP5Supported = runCatching {
-                val hdrs = probe["hdrTypes"] as? List<*>
-                probe["dvSupportsP5"] == true && hdrs?.contains("dolby_vision") == true
-            }.getOrDefault(false)
 
             val afr = AfrController(this, afrMode)
             afrController = afr
@@ -285,6 +318,7 @@ class PlayerActivity : ComponentActivity() {
                 hdrMode = hdrMode,
                 afrMode = afr.normalizedMode(),
                 seekModeLabel = SEEK_MODE_LABEL,
+                episodes = buildEpisodeSlots(),
                 hasPrevEpisode = playlistIndex > 0,
                 hasNextEpisode = playlistIndex >= 0 && playlistIndex < playlistEntries.lastIndex,
                 hudVisible = true,
@@ -293,6 +327,31 @@ class PlayerActivity : ComponentActivity() {
             buildUi()
             registerBackCallback()
             PlayerBridge.registerActivePlayer(closeAction)
+
+            // 后台异步加载设备探测、加密配置与个人记录（避免主线程阻塞冷启动）
+            activityScope.launch {
+                val (probe, loadedSettings, libRepo) = withContext(Dispatchers.IO) {
+                    val p = runCatching { TvCapabilityProbe.probe(this@PlayerActivity) }.getOrDefault(emptyMap())
+                    val s = runCatching { SettingsRepository(this@PlayerActivity).load() }.getOrNull()
+                    val repo = runCatching { UserLibraryRepository(this@PlayerActivity) }.getOrNull()
+                    Triple(p, s, repo)
+                }
+                dvP5Supported = runCatching {
+                    val hdrs = probe["hdrTypes"] as? List<*>
+                    probe["dvSupportsP5"] == true && hdrs?.contains("dolby_vision") == true
+                }.getOrDefault(false)
+                settingsSnapshot = loadedSettings
+                userLibraryRepo = libRepo
+                if (playlistEntries.size > 1 && openListClient == null) {
+                    val client = OpenListClient()
+                    openListClient = client
+                    proxyCoordinator = ProxySessionCoordinator(client)
+                }
+                loadedSettings?.let { s ->
+                    applyAspectRatioMode(s.aspectRatioMode)
+                    applySubtitleScale(s.subtitleScale)
+                }
+            }
 
             if (mediaUrl.isEmpty()) {
                 currentErrorCode = "EMPTY_URL"
@@ -372,7 +431,6 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    @kotlin.OptIn(ExperimentalTvMaterial3Api::class)
     private fun buildUi() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -432,9 +490,7 @@ class PlayerActivity : ComponentActivity() {
         val composeOverlay = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                MaterialTheme(
-                    colorScheme = darkColorScheme(background = androidx.compose.ui.graphics.Color.Transparent),
-                ) {
+                RwPlayerCinemaTheme {
                     val state by uiState.collectAsState()
                     PlaybackOverlay(
                         state = state,
@@ -446,9 +502,11 @@ class PlayerActivity : ComponentActivity() {
                             commitPendingSeek()
                         },
                         onSeekCancel = { cancelPendingSeek() },
+                        onSelectEpisode = { idx -> jumpToEpisodeIndex(idx) },
                         onSelectAudioTrack = { id -> selectAudioTrack(id) },
                         onSelectSubtitleTrack = { id -> selectSubtitleTrack(id) },
                         onSelectSpeed = { speed -> setPlaybackSpeed(speed) },
+                        onSelectAspect = { mode -> applyAspectRatioMode(mode) },
                         onOpenDrawer = { kind, sourceButton ->
                             mainHandler.removeCallbacks(hideHudRunnable)
                             uiState.update {
@@ -464,11 +522,17 @@ class PlayerActivity : ComponentActivity() {
                             scheduleHudAutoHide()
                         },
                         onToggleStats = {
-                            uiState.update { it.copy(showStats = !it.showStats) }
+                            val nextShow = !uiState.value.showStats
+                            uiState.update { it.copy(showStats = nextShow) }
+                            updateStatsPolling(nextShow)
                             scheduleHudAutoHide()
                         },
                         onPrevEpisode = { switchEpisodeByOffset(-1) },
-                        onNextEpisode = { switchEpisodeByOffset(1) },
+                        onNextEpisode = {
+                            cancelAutoNextCountdown()
+                            switchEpisodeByOffset(1)
+                        },
+                        onCancelAutoPlayNext = { cancelAutoNextCountdown() },
                         onOpenExternal = { openInExternalPlayer() },
                         onRetry = {
                             val resumeAt = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: startPositionMs
@@ -488,6 +552,71 @@ class PlayerActivity : ComponentActivity() {
         )
 
         setContentView(root)
+    }
+
+    private fun buildEpisodeSlots(): List<PlayerEpisodeSlot> =
+        playlistEntries.mapIndexed { idx, entry ->
+            PlayerEpisodeSlot(
+                index = idx,
+                label = entry.subtitle.ifBlank { entry.title.ifBlank { "第 ${idx + 1} 集" } },
+                subLabel = if (idx == playlistIndex) "正在播放" else "",
+                isCurrent = idx == playlistIndex,
+            )
+        }
+
+    private fun applySubtitleScale(scale: Float) {
+        val safe = scale.coerceIn(0.7f, 1.8f)
+        standardSubtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * safe)
+    }
+
+    private fun applyAspectRatioMode(mode: String) {
+        if (!::aspectLayout.isInitialized) return
+        when (mode.lowercase(Locale.US)) {
+            "16:9" -> {
+                aspectLayout.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                aspectLayout.setAspectRatio(16f / 9f)
+            }
+            "4:3" -> {
+                aspectLayout.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                aspectLayout.setAspectRatio(4f / 3f)
+            }
+            "21:9" -> {
+                aspectLayout.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                aspectLayout.setAspectRatio(21f / 9f)
+            }
+            "zoom" -> {
+                aspectLayout.setAspectRatio(naturalVideoRatio)
+                aspectLayout.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            }
+            else -> {
+                aspectLayout.setAspectRatio(naturalVideoRatio)
+                aspectLayout.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
+        }
+        uiState.update { it.copy(aspectRatioMode = mode) }
+    }
+
+    private fun updateStatsPolling(enabled: Boolean) {
+        statsPollJob?.cancel()
+        if (!enabled) {
+            uiState.update { it.copy(proxyTelemetrySummary = "") }
+            return
+        }
+        statsPollJob = activityScope.launch {
+            while (true) {
+                val raw = withContext(Dispatchers.IO) { CoreProxyNative.getDiagnosticsJson() }
+                val summary = runCatching {
+                    val obj = JSONObject(raw)
+                    val host = obj.optString("active_host").ifBlank { "—" }
+                    val speedMb = obj.optLong("download_speed_bps", 0L) / (1024.0 * 1024.0)
+                    val hitPct = obj.optDouble("cache_hit_ratio", 0.0) * 100.0
+                    val chunks = obj.optInt("cached_chunks", 0)
+                    String.format(Locale.US, "%s · %.2f MB/s · 命中 %.0f%% (%d片)", host, speedMb, hitPct, chunks)
+                }.getOrDefault("")
+                uiState.update { it.copy(proxyTelemetrySummary = summary) }
+                delay(1_200L)
+            }
+        }
     }
 
     private fun parsePlaylistEntries(rawJson: String): List<PlaylistEpisodeEntry> {
@@ -513,12 +642,39 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun switchEpisodeByOffset(delta: Int) {
-        if (switchingEpisode || playlistEntries.isEmpty() || playlistIndex < 0) return
-        val nextIdx = playlistIndex + delta
-        if (nextIdx !in playlistEntries.indices) return
+        if (playlistEntries.isEmpty() || playlistIndex < 0) return
+        jumpToEpisodeIndex(playlistIndex + delta)
+    }
+
+    private fun jumpToEpisodeIndex(nextIdx: Int) {
+        if (switchingEpisode || playlistEntries.isEmpty()) return
+        if (nextIdx !in playlistEntries.indices || nextIdx == playlistIndex) return
+        cancelAutoNextCountdown()
+
+        if (openListClient == null) {
+            val client = OpenListClient()
+            openListClient = client
+            proxyCoordinator = ProxySessionCoordinator(client)
+        }
         val coordinator = proxyCoordinator ?: return
         val settings = settingsSnapshot ?: return
         val target = playlistEntries[nextIdx]
+
+        // 切集前先保存当前集观看进度
+        exoPlayer?.let { curPlayer ->
+            val curPos = curPlayer.currentPosition.coerceAtLeast(0L)
+            val curDur = curPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+            if (curDur > 0L) {
+                userLibraryRepo?.saveWatchProgress(
+                    filePath = mediaPath,
+                    title = mediaTitle,
+                    subtitle = mediaSubtitle,
+                    positionMs = curPos,
+                    durationMs = curDur,
+                    forceCompleted = UserLibraryLogic.isCompleted(curPos, curDur),
+                )
+            }
+        }
 
         switchingEpisode = true
         uiState.update { it.copy(statusHint = "正在切换分集...") }
@@ -546,20 +702,47 @@ class PlayerActivity : ComponentActivity() {
                 mediaSubtitle = target.subtitle
                 mediaPath = target.filePath
                 externalSubtitlesJson = subJson
-                startPositionMs = 0L
+                // 切集重置 ASS 绕过标志，恢复高规格字幕优先尝试
+                assBypassed = false
+                val savedRec = userLibraryRepo?.getProgress(target.filePath)
+                startPositionMs = if (savedRec != null && savedRec.isResumable) savedRec.positionMs else 0L
+
                 uiState.update {
                     it.copy(
                         title = mediaTitle,
                         subtitle = mediaSubtitle,
                         statusHint = null,
+                        episodes = buildEpisodeSlots(),
                         hasPrevEpisode = playlistIndex > 0,
                         hasNextEpisode = playlistIndex < playlistEntries.lastIndex,
                     )
                 }
-                initPlayer(forceStandardMode = assBypassed, resumePositionMs = 0L)
+                initPlayer(forceStandardMode = false, resumePositionMs = startPositionMs)
             } finally {
                 switchingEpisode = false
             }
+        }
+    }
+
+    private fun startAutoNextCountdownIfEligible() {
+        val autoNextEnabled = settingsSnapshot?.autoPlayNextEpisode ?: true
+        if (!autoNextEnabled || playlistIndex < 0 || playlistIndex >= playlistEntries.lastIndex) return
+        if (autoNextCountdownJob?.isActive == true) return
+        autoNextCountdownJob = activityScope.launch {
+            for (sec in 5 downTo 1) {
+                uiState.update { it.copy(autoPlayCountdownSec = sec) }
+                delay(1_000L)
+            }
+            uiState.update { it.copy(autoPlayCountdownSec = null) }
+            switchEpisodeByOffset(1)
+        }
+    }
+
+    private fun cancelAutoNextCountdown() {
+        autoNextCountdownJob?.cancel()
+        autoNextCountdownJob = null
+        if (uiState.value.autoPlayCountdownSec != null) {
+            uiState.update { it.copy(autoPlayCountdownSec = null) }
         }
     }
 
@@ -589,12 +772,14 @@ class PlayerActivity : ComponentActivity() {
     private fun initPlayer(forceStandardMode: Boolean, resumePositionMs: Long) {
         mainHandler.removeCallbacks(progressTickRunnable)
         mainHandler.removeCallbacks(seekCommitRunnable)
+        cancelAutoNextCountdown()
         seekStateMachine.cancel()
         currentErrorCode = null
         currentErrorMessage = null
         currentVideoDecoderName = ""
         currentAudioDecoderName = ""
         totalDroppedFrames = 0
+        autoTracksAppliedForCurrentMedia = false
 
         exoPlayer?.let { old ->
             runCatching { old.stop() }
@@ -627,12 +812,15 @@ class PlayerActivity : ComponentActivity() {
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
-        // 允许能力越界回退，避免部分 TV/模拟器将高规格 HEVC 10bit / HDR 直接判定不支持而黑屏
+        val trackSelectorBuilder = DefaultTrackSelector(this).buildUponParameters()
+            .setExceedRendererCapabilitiesIfNecessary(true)
+            .setExceedVideoConstraintsIfNecessary(true)
+        val prefAudio = settingsSnapshot?.preferredAudioLang.orEmpty()
+        if (prefAudio in listOf("zh", "en", "ja")) {
+            trackSelectorBuilder.setPreferredAudioLanguage(prefAudio)
+        }
         val trackSelector = DefaultTrackSelector(this).apply {
-            parameters = buildUponParameters()
-                .setExceedRendererCapabilitiesIfNecessary(true)
-                .setExceedVideoConstraintsIfNecessary(true)
-                .build()
+            parameters = trackSelectorBuilder.build()
         }
 
         val hdr10Only = hdrMode == "hdr10_only"
@@ -643,7 +831,6 @@ class PlayerActivity : ComponentActivity() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        // 强制 PREVIOUS_SYNC 关键帧对齐寻址，彻底根治 Seek 后从非 IDR 帧起解导致的满屏花屏/马赛克
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -706,13 +893,20 @@ class PlayerActivity : ComponentActivity() {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     val ratio =
                         (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
-                    aspectLayout.setAspectRatio(ratio)
+                    naturalVideoRatio = ratio
+                    if (uiState.value.aspectRatioMode == "fit" || uiState.value.aspectRatioMode == "zoom") {
+                        aspectLayout.setAspectRatio(ratio)
+                    }
                     updateTrackMetadata(player)
                 }
             }
 
             override fun onTracksChanged(tracks: Tracks) {
                 rebuildTrackOptions(tracks)
+                if (!autoTracksAppliedForCurrentMedia) {
+                    autoTracksAppliedForCurrentMedia = true
+                    applySmartSubtitleSelection(player)
+                }
                 updateTrackMetadata(player)
             }
 
@@ -733,6 +927,18 @@ class PlayerActivity : ComponentActivity() {
                 if (playbackState == Player.STATE_READY) {
                     updateTrackMetadata(player)
                     scheduleHudAutoHide()
+                } else if (playbackState == Player.STATE_ENDED) {
+                    if (dur > 0L) {
+                        userLibraryRepo?.saveWatchProgress(
+                            filePath = mediaPath,
+                            title = mediaTitle,
+                            subtitle = mediaSubtitle,
+                            positionMs = dur,
+                            durationMs = dur,
+                            forceCompleted = true,
+                        )
+                    }
+                    startAutoNextCountdownIfEligible()
                 }
             }
 
@@ -766,7 +972,6 @@ class PlayerActivity : ComponentActivity() {
                 }
                 Log.e(TAG, "onPlayerError code=${error.errorCodeName}: $detail", error)
 
-                // 自动一次 ASS 绕过重试：防 AssMatroskaExtractor 与特定容器/Media3 版本不兼容导致黑屏卡住
                 if (!assBypassed && !forceStandardMode && assController?.isDegraded == false) {
                     assBypassed = true
                     PlayerBridge.emitWarning(
@@ -800,6 +1005,11 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         })
+
+        val currentSpeed = uiState.value.playbackSpeed
+        if (kotlin.math.abs(currentSpeed - 1.0f) > 0.01f) {
+            player.playbackParameters = PlaybackParameters(currentSpeed)
+        }
 
         uiState.update {
             it.copy(
@@ -839,6 +1049,28 @@ class PlayerActivity : ComponentActivity() {
         mainHandler.postDelayed(progressTickRunnable, PROGRESS_INTERVAL_MS)
     }
 
+    private fun applySmartSubtitleSelection(player: ExoPlayer) {
+        val candidates = subtitleCandidatesById.values.toList()
+        if (candidates.isEmpty()) return
+        val prefLang = settingsSnapshot?.preferredSubtitleLang ?: "zh"
+        val seriesPref = userLibraryRepo?.getSeriesSubtitlePref(mediaPath)
+        val pickedId = SubtitleMatcher.pickBestSubtitleId(candidates, prefLang, seriesPref)
+        if (pickedId == null) {
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+        } else {
+            val (group, idx) = trackIdToSubtitleSelection[pickedId] ?: return
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, idx))
+                .build()
+        }
+    }
+
     private fun syncStateFromPlayer(player: ExoPlayer) {
         val phase = resolvePlaybackPhase(
             playbackState = player.playbackState,
@@ -847,8 +1079,6 @@ class PlayerActivity : ComponentActivity() {
             playbackSuppressionReason = player.playbackSuppressionReason,
             hasError = currentErrorCode != null,
         )
-        // 严格采用 Media3 官方标准意图判定 Util.shouldShowPlayButton(player)：
-        // 只要用户意图播放（playWhenReady == true 且未结束/未报错），缓冲期间按钮始终保持「暂停」图标。
         val showPlay = if (currentErrorCode != null) {
             true
         } else {
@@ -885,9 +1115,12 @@ class PlayerActivity : ComponentActivity() {
             afrController?.applyForFrameRate(vf.frameRate)
         }
 
-        val hdrBadge = when {
+        val isDolbyVision = vf?.sampleMimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) ||
             vf?.codecs?.lowercase()?.contains("dvhe") == true ||
-                vf?.codecs?.lowercase()?.contains("dvh1") == true -> "DV"
+            vf?.codecs?.lowercase()?.contains("dvh1") == true
+
+        val hdrBadge = when {
+            isDolbyVision -> "DV"
             vf?.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR10"
             vf?.colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
             else -> null
@@ -952,6 +1185,7 @@ class PlayerActivity : ComponentActivity() {
     private fun rebuildTrackOptions(tracks: Tracks) {
         trackIdToAudioSelection.clear()
         trackIdToSubtitleSelection.clear()
+        subtitleCandidatesById.clear()
 
         val audioOpts = mutableListOf<TrackOption>()
         var aIdx = 0
@@ -971,10 +1205,9 @@ class PlayerActivity : ComponentActivity() {
         }
 
         val textDisabled = exoPlayer?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
-        val subOpts = mutableListOf(
-            TrackOption(id = "off", label = "关闭字幕", selected = textDisabled),
-        )
+        val rawSubOpts = mutableListOf<TrackOption>()
         var sIdx = 0
+        var anySubSelected = false
         for (group in tracks.groups) {
             if (group.type != C.TRACK_TYPE_TEXT) continue
             for (i in 0 until group.length) {
@@ -982,19 +1215,38 @@ class PlayerActivity : ComponentActivity() {
                 val id = "s_${sIdx++}"
                 val name = fmt.label?.takeIf { it.isNotBlank() } ?: "字幕 $sIdx"
                 val lang = fmt.language?.takeIf { it.isNotBlank() } ?: ""
-                val codec = fmt.sampleMimeType?.substringAfter('/').orEmpty()
+                val mime = fmt.sampleMimeType.orEmpty()
+                val codec = mime.substringAfter('/')
                 val meta = listOf(lang, codec).filter { it.isNotBlank() }.joinToString(" · ")
+                val isSelected = !textDisabled && group.isTrackSelected(i)
+                if (isSelected) anySubSelected = true
                 trackIdToSubtitleSelection[id] = group to i
-                subOpts.add(
+                subtitleCandidatesById[id] = SubtitleTrackCandidate(
+                    id = id,
+                    language = lang,
+                    label = name,
+                    mimeType = mime,
+                    isExternal = fmt.id?.contains("external", true) == true ||
+                        name.endsWith(".ass", true) || name.endsWith(".srt", true) ||
+                        name.endsWith(".vtt", true) || name.endsWith(".ssa", true),
+                    isForced = (fmt.selectionFlags and C.SELECTION_FLAG_FORCED) != 0,
+                    isHearingImpaired = (fmt.roleFlags and C.ROLE_FLAG_CAPTION) != 0 ||
+                        (fmt.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND) != 0,
+                )
+                rawSubOpts.add(
                     TrackOption(
                         id = id,
                         label = name,
                         meta = meta,
-                        selected = !textDisabled && group.isTrackSelected(i),
+                        selected = isSelected,
                     ),
                 )
             }
         }
+
+        val subOpts = listOf(
+            TrackOption(id = "off", label = "关闭字幕", selected = textDisabled || !anySubSelected),
+        ) + rawSubOpts
 
         uiState.update { it.copy(audioTracks = audioOpts, subtitleTracks = subOpts) }
     }
@@ -1028,12 +1280,17 @@ class PlayerActivity : ComponentActivity() {
 
     private fun selectSubtitleTrack(id: String) {
         val player = exoPlayer ?: return
+        val allCandidates = subtitleCandidatesById.values.toList()
         if (id == "off") {
             player.trackSelectionParameters = player.trackSelectionParameters
                 .buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
+            userLibraryRepo?.saveSeriesSubtitlePref(
+                mediaPath,
+                SubtitleMatcher.buildPrefForCandidate(null, allCandidates),
+            )
             return
         }
         val (group, idx) = trackIdToSubtitleSelection[id] ?: return
@@ -1042,6 +1299,11 @@ class PlayerActivity : ComponentActivity() {
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, idx))
             .build()
+        val chosen = subtitleCandidatesById[id]
+        userLibraryRepo?.saveSeriesSubtitlePref(
+            mediaPath,
+            SubtitleMatcher.buildPrefForCandidate(chosen, allCandidates),
+        )
     }
 
     private fun setPlaybackSpeed(speed: Float) {
@@ -1052,6 +1314,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun togglePlayPause() {
         val player = exoPlayer ?: return
+        cancelAutoNextCountdown()
         val wasShowingPlay = Util.shouldShowPlayButton(player)
         Util.handlePlayPauseButtonAction(player)
         showCenterPulse(if (wasShowingPlay) "play" else "pause")
@@ -1067,6 +1330,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun accumulateSeek(deltaMs: Long) {
         val player = exoPlayer ?: return
+        cancelAutoNextCountdown()
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
         val target = seekStateMachine.step(
             currentPositionMs = player.currentPosition.coerceAtLeast(0L),
@@ -1080,7 +1344,6 @@ class PlayerActivity : ComponentActivity() {
                 isScrubbing = true,
             )
         }
-        // 拖动期间暂停 HUD 自动隐藏，防抖窗到期后仅执行单次 seekTo
         mainHandler.removeCallbacks(hideHudRunnable)
         mainHandler.removeCallbacks(seekCommitRunnable)
         mainHandler.postDelayed(seekCommitRunnable, SEEK_COMMIT_DEBOUNCE_MS)
@@ -1127,17 +1390,26 @@ class PlayerActivity : ComponentActivity() {
 
     private fun openInExternalPlayer() {
         val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
-        val ok = ExternalPlayerLauncher.launch(
-            activity = this,
+        val intent = ExternalPlayerLauncher.prepareLaunchIntent(
+            context = this,
             url = mediaUrl,
             title = mediaTitle.ifBlank { "RwPlayer" },
             fileName = mediaPath.substringAfterLast('/'),
             startPositionMs = pos,
+            preferredPackage = settingsSnapshot?.externalPlayerPackage,
         )
-        if (!ok) {
+        if (intent == null) {
             uiState.update {
                 it.copy(statusHint = "未检测到外部播放器，可安装 VLC / Nova / MX / JustPlayer / Kodi")
             }
+            return
+        }
+        ProxyKeepAliveService.start(this)
+        runCatching {
+            externalPlayerResultLauncher.launch(intent)
+        }.onFailure {
+            ProxyKeepAliveService.stop(this)
+            uiState.update { it.copy(statusHint = "拉起外部播放器失败") }
         }
     }
 
@@ -1146,6 +1418,10 @@ class PlayerActivity : ComponentActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    if (uiState.value.autoPlayCountdownSec != null) {
+                        cancelAutoNextCountdown()
+                        return
+                    }
                     val st = uiState.value
                     val isSecondBack = if (
                         st.phase != PlaybackUiPhase.ERROR &&
@@ -1221,7 +1497,9 @@ class PlayerActivity : ComponentActivity() {
             when (keyCode) {
                 KeyEvent.KEYCODE_INFO -> {
                     if (event.repeatCount == 0) {
-                        uiState.update { it.copy(showStats = !it.showStats) }
+                        val nextShow = !uiState.value.showStats
+                        uiState.update { it.copy(showStats = nextShow) }
+                        updateStatsPolling(nextShow)
                     }
                     return true
                 }
@@ -1245,11 +1523,9 @@ class PlayerActivity : ComponentActivity() {
                     }
                 }
             }
-            // 严格放行给 Compose 焦点树（SeekBar 自己消费左右方向键与确定键）
             return super.onKeyDown(keyCode, event)
         }
 
-        // HUD 隐藏态快捷遥控（移植 Wholphin PlaybackKeyHandler 范式）
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
@@ -1309,7 +1585,9 @@ class PlayerActivity : ComponentActivity() {
             }
             KeyEvent.KEYCODE_INFO -> {
                 if (event.repeatCount == 0) {
-                    uiState.update { it.copy(showStats = !it.showStats) }
+                    val nextShow = !uiState.value.showStats
+                    uiState.update { it.copy(showStats = nextShow) }
+                    updateStatsPolling(nextShow)
                 }
                 return true
             }
@@ -1325,7 +1603,6 @@ class PlayerActivity : ComponentActivity() {
             (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
                 keyCode == KeyEvent.KEYCODE_MEDIA_REWIND || keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
         ) {
-            // 绝不在 KeyUp 时立即 seekTo，保留防抖窗让连按累加并避免高频 Seek 引发缓冲与花屏
             return true
         }
         return super.onKeyUp(keyCode, event)
@@ -1335,7 +1612,7 @@ class PlayerActivity : ComponentActivity() {
         runCatching {
             val container = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.parseColor("#FF0B0E14"))
+                setBackgroundColor(Color.parseColor("#FF11131B"))
                 setPadding(48, 40, 48, 40)
             }
             val title = TextView(this).apply {
@@ -1382,6 +1659,8 @@ class PlayerActivity : ComponentActivity() {
         if (hasClosed) return
         hasClosed = true
 
+        cancelAutoNextCountdown()
+        statsPollJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         activityScope.cancel()
         seekStateMachine.cancel()
@@ -1396,12 +1675,29 @@ class PlayerActivity : ComponentActivity() {
             runCatching { player.release() }
         }
 
+        openListClient?.httpClient?.let { hc ->
+            runCatching { hc.connectionPool.evictAll() }
+            runCatching { hc.dispatcher.executorService.shutdown() }
+        }
+        openListClient = null
+        proxyCoordinator = null
+
         assController?.let { runCatching { it.release() } }
         assController = null
 
         afrController?.let { runCatching { it.restoreOriginalModeAndRelease() } }
         afrController = null
 
+        if (dur > 0L && mediaPath.isNotBlank()) {
+            userLibraryRepo?.saveWatchProgress(
+                filePath = mediaPath,
+                title = mediaTitle,
+                subtitle = mediaSubtitle,
+                positionMs = pos,
+                durationMs = dur,
+                forceCompleted = UserLibraryLogic.isCompleted(pos, dur),
+            )
+        }
         PlayerBridge.emitClosed(mediaPath, pos, dur, reason)
     }
 

@@ -10,6 +10,11 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -32,8 +37,92 @@ object TvSelfUpdater {
     private const val MAX_REDIRECTS = 5
     private const val MAX_APK_BYTES = 300L * 1024L * 1024L
 
+    data class ReleaseCheckResult(
+        val ok: Boolean,
+        val hasUpdate: Boolean = false,
+        val latestVersion: String = "",
+        val downloadUrl: String = "",
+        val releaseNotes: String = "",
+        val message: String = "",
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val downloading = AtomicBoolean(false)
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    fun checkLatestRelease(
+        context: Context,
+        repoOwner: String = "ryanwang2333",
+        repoName: String = "RwPlayer",
+        onComplete: (ReleaseCheckResult) -> Unit,
+    ) {
+        val currentVersion = (getAppVersionInfo(context)["versionName"] as? String).orEmpty()
+        Thread {
+            val res = runCatching {
+                val apiUrl = "https://api.github.com/repos/$repoOwner/$repoName/releases/latest"
+                val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 15_000
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "RwPlayer-TV-Updater")
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code == 404) {
+                        return@runCatching ReleaseCheckResult(
+                            ok = true,
+                            hasUpdate = false,
+                            latestVersion = currentVersion,
+                            message = "当前已为最新版本 ($currentVersion)",
+                        )
+                    }
+                    if (code !in 200..299) {
+                        return@runCatching ReleaseCheckResult(
+                            ok = false,
+                            message = "检查更新失败 (HTTP $code)",
+                        )
+                    }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val obj = json.parseToJsonElement(body).jsonObject
+                    val tagName = obj["tag_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val notes = obj["body"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val assets = obj["assets"] as? JsonArray
+                    val apkAsset = assets?.firstOrNull { el ->
+                        val name = el.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+                        name.endsWith(".apk") && (name.contains("tv") || name.contains("android"))
+                    } ?: assets?.firstOrNull { el ->
+                        el.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.lowercase()?.endsWith(".apk") == true
+                    }
+                    val apkUrl = apkAsset?.jsonObject?.get("browser_download_url")
+                        ?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val cleanTag = tagName.removePrefix("v")
+                    val cleanCurr = currentVersion.removePrefix("v")
+                    val hasNew = cleanTag.isNotEmpty() && cleanTag != cleanCurr && apkUrl.startsWith("https://")
+                    ReleaseCheckResult(
+                        ok = true,
+                        hasUpdate = hasNew,
+                        latestVersion = tagName.ifEmpty { currentVersion },
+                        downloadUrl = apkUrl,
+                        releaseNotes = notes,
+                        message = if (hasNew) "发现新版本 $tagName" else "当前已是最新版本 ($currentVersion)",
+                    )
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrElse { err ->
+                ReleaseCheckResult(
+                    ok = false,
+                    message = "检查更新失败：${err.message ?: "网络不可达"}",
+                )
+            }
+            mainHandler.post { onComplete(res) }
+        }.apply {
+            name = "RwUpdateCheck"
+            isDaemon = true
+            start()
+        }
+    }
 
     @Suppress("DEPRECATION")
     fun getAppVersionInfo(context: Context): Map<String, Any> {
@@ -118,6 +207,7 @@ object TvSelfUpdater {
     fun downloadAndInstallUpdate(
         context: Context,
         rawUrl: String,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         onComplete: (Map<String, Any>) -> Unit,
     ) {
         val urlText = rawUrl.trim()
@@ -157,7 +247,7 @@ object TvSelfUpdater {
                     apkFile.delete()
                 }
 
-                downloadHttpsFile(urlText, apkFile)
+                downloadHttpsFile(urlText, apkFile, onProgress)
 
                 if (!apkFile.exists() || apkFile.length() <= 0L) {
                     apkFile.delete()
@@ -196,7 +286,11 @@ object TvSelfUpdater {
         }
     }
 
-    private fun downloadHttpsFile(initialUrl: String, targetFile: File) {
+    private fun downloadHttpsFile(
+        initialUrl: String,
+        targetFile: File,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
+    ) {
         var currentUrl = initialUrl
         var redirects = 0
 
@@ -237,14 +331,22 @@ object TvSelfUpdater {
                         var total = 0L
                         while (true) {
                             val read = input.read(buffer)
-                            if (read <= 0) break
+                            if (read < 0) break
+                            if (read == 0) continue
                             total += read
                             if (total > MAX_APK_BYTES) {
                                 throw IllegalStateException("更新包体积超出安全上限")
                             }
                             output.write(buffer, 0, read)
+                            if (onProgress != null) {
+                                val capturedTotal = total
+                                mainHandler.post { onProgress(capturedTotal, declaredLen) }
+                            }
                         }
                         output.flush()
+                        if (declaredLen > 0L && total != declaredLen) {
+                            throw IllegalStateException("更新包下载不完整 ($total / $declaredLen 字节)")
+                        }
                     }
                 }
                 return

@@ -62,7 +62,7 @@ object TvCapabilityProbe {
     }
 
     @Suppress("DEPRECATION")
-    private fun resolveDisplay(context: Context): Display? {
+    internal fun resolveDisplay(context: Context): Display? {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 context.display
@@ -231,6 +231,7 @@ object TvCapabilityProbe {
     }
 
     @OptIn(UnstableApi::class)
+    @Suppress("DEPRECATION")
     private fun inspectAudioPassthrough(context: Context): Map<String, Boolean> {
         val result = linkedMapOf(
             "ac3" to false,

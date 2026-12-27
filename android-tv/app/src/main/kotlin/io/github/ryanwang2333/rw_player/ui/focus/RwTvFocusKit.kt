@@ -1,5 +1,7 @@
 package io.github.ryanwang2333.rw_player.ui.focus
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -33,7 +35,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -144,7 +145,6 @@ object RwTvPivotBringIntoViewSpec : BringIntoViewSpec {
         if (containerSize <= 0f) return 0f
         val pivot = containerSize * PARENT_PIVOT_FRACTION
         val targetOffset = pivot - size * CHILD_PIVOT_FRACTION
-        // 仅当目标已经精准靠近 Pivot 线时不再抖动；否则平滑滚到 Pivot 位置（保证上下都能完整滚回头部与底部）
         return if (kotlin.math.abs(offset - targetOffset) < 8f) {
             0f
         } else {
@@ -168,7 +168,6 @@ fun ProvideRwTvPivotScroll(content: @Composable () -> Unit) {
 /**
  * 严格纵向行级拓扑容器（左对齐主轴）。
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RwTvFocusColumn(
     state: RwTvFocusColumnState,
@@ -222,7 +221,6 @@ fun RwTvFocusRow(
     policy: TvRowEntryPolicy = TvRowEntryPolicy.FirstItem,
     horizontalSpacing: Dp = 10.dp,
     verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
-    onExitLeft: (() -> Unit)? = null,
     content: @Composable RowScope.(primaryRequester: FocusRequester) -> Unit,
 ) {
     val firstItemRequester = remember(rowNav.rowId) { FocusRequester() }
@@ -240,21 +238,11 @@ fun RwTvFocusRow(
                     }
                 }
                 TvRowEntryPolicy.RestoreLast -> base
-                    .focusRestorer(firstItemRequester)
+                    .focusRestorer(fallback = firstItemRequester)
                     .focusProperties {
                         up = rowNav.up ?: FocusRequester.Cancel
                         down = rowNav.down ?: FocusRequester.Cancel
                     }
-            }
-        }
-        .onPreviewKeyEvent { ev ->
-            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            // 当按左右键且子项已到边界，允许回调左侧边栏钩子
-            if (ev.key == Key.DirectionLeft && onExitLeft != null) {
-                // 仅在由行外调用时交由边界 modifier 处理
-                false
-            } else {
-                false
             }
         }
 
@@ -293,7 +281,7 @@ private val InfoCardFocusBorder = RwTvColors.Primary
 
 /**
  * 零不可达只读信息卡片：
- * 支持纯遥控器获焦与清晰淡描边反馈（不触发误点击），确保 ↑ / ↓ 能顺畅滚到最顶/最底阅读全部内容。
+ * 支持纯遥控器获焦、平滑背景与白框过渡，以及按 ← 平滑退回左侧边栏（彻底消除左键焦点陷阱）。
  */
 @Composable
 fun RwTvInfoCard(
@@ -302,10 +290,26 @@ fun RwTvInfoCard(
     modifier: Modifier = Modifier,
     accentColor: Color = InfoCardFocusBorder,
     borderColor: Color = InfoCardBorder,
+    onExitLeft: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
+    val animatedBg by animateColorAsState(
+        targetValue = if (focused) InfoCardFocusedBg else InfoCardBg,
+        animationSpec = tween(durationMillis = 140),
+        label = "infoCardBg",
+    )
+    val animatedBorder by animateColorAsState(
+        targetValue = if (focused) Color.White else borderColor,
+        animationSpec = tween(durationMillis = 140),
+        label = "infoCardBorder",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (focused) Color.White else accentColor,
+        animationSpec = tween(durationMillis = 140),
+        label = "infoCardTitle",
+    )
 
     val focusMod = modifier
         .fillMaxWidth()
@@ -315,8 +319,16 @@ fun RwTvInfoCard(
                 up = rowNav.up ?: FocusRequester.Cancel
                 down = rowNav.down ?: FocusRequester.Cancel
             }
-            left = FocusRequester.Cancel
+            left = if (onExitLeft == null) FocusRequester.Cancel else FocusRequester.Default
             right = FocusRequester.Cancel
+        }
+        .onPreviewKeyEvent { ev ->
+            if (onExitLeft != null && ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
+                onExitLeft()
+                true
+            } else {
+                false
+            }
         }
         .onFocusChanged { focused = it.isFocused }
         .focusable()
@@ -324,11 +336,11 @@ fun RwTvInfoCard(
     Box(
         modifier = focusMod
             .clip(shape)
-            .background(if (focused) InfoCardFocusedBg else InfoCardBg)
+            .background(animatedBg)
             .border(
                 border = BorderStroke(
                     width = if (focused) 2.dp else 1.dp,
-                    color = if (focused) Color.White else borderColor,
+                    color = animatedBorder,
                 ),
                 shape = shape,
             )
@@ -341,7 +353,7 @@ fun RwTvInfoCard(
         ) {
             Text(
                 text = title,
-                color = if (focused) Color.White else accentColor,
+                color = titleColor,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
             )

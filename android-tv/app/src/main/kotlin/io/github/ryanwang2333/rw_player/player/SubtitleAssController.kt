@@ -49,7 +49,8 @@ class SubtitleAssController(
         private const val STD_CACHE_MB = 24
         private const val HIGH_CACHE_MB = 32
         private const val MAX_RENDER_PIXELS_1080P = 1920 * 1080
-        private const val MAX_FALLBACK_FONT_BYTES = 28L * 1024L * 1024L
+        private const val MAX_FALLBACK_FONT_BYTES_LOW = 16L * 1024L * 1024L
+        private const val MAX_FALLBACK_FONT_BYTES = 24L * 1024L * 1024L
 
         private val SYSTEM_FONT_DIRS = listOf(
             File("/system/fonts"),
@@ -75,6 +76,9 @@ class SubtitleAssController(
     }
 
     val cacheSizeMb: Int = cacheSizeMbForTier(memoryTier)
+
+    private val maxFallbackFontBytes: Long =
+        if (memoryTier.trim().lowercase() == "low") MAX_FALLBACK_FONT_BYTES_LOW else MAX_FALLBACK_FONT_BYTES
 
     private val assDisabled = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
@@ -330,7 +334,7 @@ class SubtitleAssController(
             val files = runCatching { dir.listFiles() }.getOrNull() ?: continue
             for (f in files) {
                 if (!isSupportedFontFile(f)) continue
-                if (f.length() !in 1..MAX_FALLBACK_FONT_BYTES) continue
+                if (f.length() !in 1..maxFallbackFontBytes) continue
                 val lower = f.name.lowercase()
                 if (PREFERRED_CJK_FONT_PATTERNS.any { lower.contains(it) }) {
                     candidates.add(f)
@@ -347,6 +351,7 @@ class SubtitleAssController(
     private fun loadFontFileSafely(file: File) {
         runCatching {
             if (released.get() || assDisabled.get()) return
+            if (file.length() > maxFallbackFontBytes) return
             val bytes = file.readBytes()
             if (bytes.isEmpty() || released.get() || assDisabled.get()) return
             synchronized(handlerLock) {

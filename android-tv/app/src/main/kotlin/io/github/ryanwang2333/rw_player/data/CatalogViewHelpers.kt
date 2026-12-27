@@ -409,6 +409,7 @@ object CatalogViewHelpers {
         var targetIndex = 0
         val targetPath = selectedEpisode?.normalizedPath
 
+        var seasonMatched = false
         for (season in item.seasons) {
             for (ep in season.episodes) {
                 val epLabel = if (item.seasons.size > 1) {
@@ -419,12 +420,13 @@ object CatalogViewHelpers {
                 if (targetPath != null && ep.normalizedPath == targetPath) {
                     targetIndex = slots.size
                 } else if (targetPath == null &&
+                    !seasonMatched &&
                     selectedSeason != null &&
                     season.seasonNumber == selectedSeason.seasonNumber &&
-                    slots.none { it.subtitle.startsWith(season.displayName) } &&
                     season.episodes.firstOrNull() == ep
                 ) {
                     targetIndex = slots.size
+                    seasonMatched = true
                 }
                 slots.add(
                     ResolvedPlaylistSlot(
@@ -468,5 +470,37 @@ object CatalogViewHelpers {
     fun formatRating(rating: Double?): String? {
         if (rating == null || rating <= 0.0) return null
         return String.format(Locale.US, "★ %.1f", rating)
+    }
+
+    /** 与桌面端 `MediaUtils.naturalCompare` 对齐的自然排序比较器（数字段按数值比较）。 */
+    fun naturalCompare(a: String, b: String): Int {
+        val la = a.lowercase(Locale.US)
+        val lb = b.lowercase(Locale.US)
+        var ia = 0
+        var ib = 0
+        while (ia < la.length && ib < lb.length) {
+            val ca = la[ia]
+            val cb = lb[ib]
+            if (ca.isDigit() && cb.isDigit()) {
+                var ea = ia
+                while (ea < la.length && la[ea].isDigit()) ea++
+                var eb = ib
+                while (eb < lb.length && lb[eb].isDigit()) eb++
+                val na = la.substring(ia, ea).trimStart('0').ifEmpty { "0" }
+                val nb = lb.substring(ib, eb).trimStart('0').ifEmpty { "0" }
+                val lenCmp = na.length.compareTo(nb.length)
+                if (lenCmp != 0) return lenCmp
+                val strCmp = na.compareTo(nb)
+                if (strCmp != 0) return strCmp
+                ia = ea
+                ib = eb
+            } else {
+                val cmp = ca.compareTo(cb)
+                if (cmp != 0) return cmp
+                ia++
+                ib++
+            }
+        }
+        return la.length.compareTo(lb.length)
     }
 }

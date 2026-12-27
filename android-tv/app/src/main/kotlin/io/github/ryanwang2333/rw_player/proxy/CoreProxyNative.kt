@@ -60,6 +60,7 @@ object CoreProxyNative {
     private var libLoadError: String? = null
 
     private val loadLock = Any()
+    private val stateLock = Any()
 
     fun poolLimitMbForTier(memoryTier: String): Int = when (memoryTier.trim().lowercase()) {
         "low" -> POOL_LOW_MB
@@ -99,10 +100,10 @@ object CoreProxyNative {
         memoryTier: String,
         context: Context? = null,
         keepAlive: Boolean = false,
-    ): ProxyStartResult {
+    ): ProxyStartResult = synchronized(stateLock) {
         val poolMb = poolLimitMbForTier(memoryTier)
         if (!ensureLoaded()) {
-            return ProxyStartResult(
+            return@synchronized ProxyStartResult(
                 ok = false,
                 poolLimitMb = poolMb,
                 error = libLoadError ?: "libcore_proxy.so 未加载",
@@ -115,7 +116,7 @@ object CoreProxyNative {
             put("ipv4_only", true)
         }.toString()
 
-        return runCatching {
+        return@synchronized runCatching {
             val raw = nativeStart(configJson).orEmpty()
             val json = JSONObject(raw)
             val ok = json.optBoolean("ok", false)
@@ -141,6 +142,7 @@ object CoreProxyNative {
                 _state.value = _state.value.copy(
                     running = false,
                     port = 0,
+                    token = "",
                     poolLimitMb = poolMb,
                     lastMessage = "启动失败: $errMsg",
                 )
@@ -152,6 +154,7 @@ object CoreProxyNative {
             _state.value = _state.value.copy(
                 running = false,
                 port = 0,
+                token = "",
                 poolLimitMb = poolMb,
                 lastMessage = "启动异常: $detail",
             )
@@ -159,7 +162,7 @@ object CoreProxyNative {
         }
     }
 
-    fun stop(context: Context? = null, stopKeepAlive: Boolean = false) {
+    fun stop(context: Context? = null, stopKeepAlive: Boolean = false) = synchronized(stateLock) {
         var stopError: String? = null
         if (libLoaded) {
             runCatching { nativeStop() }
@@ -179,7 +182,7 @@ object CoreProxyNative {
             running = false,
             port = 0,
             token = "",
-            loadError = stopError ?: _state.value.loadError,
+            loadError = stopError,
             lastHealthOk = null,
             lastMessage = if (stopError != null) "停止异常: $stopError" else "已停止",
         )
@@ -195,8 +198,8 @@ object CoreProxyNative {
         return runCatching { nativeGetPort() }.getOrDefault(0)
     }
 
-    fun refreshStatus(): ProxyState {
-        if (!ensureLoaded()) return _state.value
+    fun refreshStatus(): ProxyState = synchronized(stateLock) {
+        if (!ensureLoaded()) return@synchronized _state.value
         runCatching {
             val raw = nativeGetStatusJson().orEmpty()
             val json = JSONObject(raw)
@@ -213,7 +216,7 @@ object CoreProxyNative {
         }.onFailure { err ->
             Log.w(TAG, "refreshStatus failed: ${err.message}")
         }
-        return _state.value
+        _state.value
     }
 
     fun getStatusJson(): String {

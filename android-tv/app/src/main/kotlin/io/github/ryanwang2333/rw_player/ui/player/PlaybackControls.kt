@@ -26,21 +26,21 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import io.github.ryanwang2333.rw_player.ui.components.RwTvFocusTokens
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
+import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 
-private val CtrlAccent = Color(0xFFB4C5FF)
-private val CtrlEmerald = Color(0xFF34D399)
-private val CtrlWarn = Color(0xFFFBBF24)
-private val CtrlInk = Color(0xFFE1E2ED)
-private val CtrlInkSub = Color(0xFFC3C6D7)
+private val CtrlAccent = RwTvColors.Primary
+private val CtrlEmerald = RwTvColors.StatusOnline
+private val CtrlWarn = RwTvColors.WarningSoft
+private val CtrlInkSub = RwTvColors.OnSurfaceVariant
 
 /**
- * 底部控制按钮排（Step 3 收尾精修）：
+ * 底部控制按钮排（与全站 `RwTvFocusTokens` 100% 统一视觉语法）：
  * - 每个按钮绑定独立 `FocusRequester`，关闭抽屉时精准归还来源按钮焦点；
- * - 点击「统计」等原地开关按钮绝不重置焦点；
+ * - 焦点下边界锁定 `FocusRequester.Cancel`，不丢失焦点；
  * - 播停图标严格绑定 `state.showPlayButton`（对齐 Media3 `Util.shouldShowPlayButton`）。
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun PlaybackActionRow(
     state: PlayerOverlayState,
@@ -63,8 +63,9 @@ fun PlaybackActionRow(
             .focusGroup()
             .focusProperties {
                 up = seekBarFocus
+                down = FocusRequester.Cancel
             },
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PlaybackIconPillButton(
@@ -113,6 +114,19 @@ fun PlaybackActionRow(
             )
         }
 
+        if (state.episodes.size > 1) {
+            PlaybackIconPillButton(
+                label = "选集",
+                accent = CtrlInkSub,
+                modifier = Modifier.focusRequester(req(ControlButtonId.EPISODES)),
+                icon = { color -> EpisodesIcon(color = color, modifier = Modifier.size(17.dp)) },
+                onClick = {
+                    onInteraction()
+                    onOpenDrawer(PlayerDrawerKind.EPISODES, ControlButtonId.EPISODES)
+                },
+            )
+        }
+
         PlaybackIconPillButton(
             label = "音轨",
             accent = CtrlInkSub,
@@ -139,11 +153,31 @@ fun PlaybackActionRow(
         PlaybackIconPillButton(
             label = speedStr,
             accent = CtrlInkSub,
+            isActive = state.playbackSpeed != 1.0f,
             modifier = Modifier.focusRequester(req(ControlButtonId.SPEED)),
             icon = { color -> SpeedIcon(color = color, modifier = Modifier.size(17.dp)) },
             onClick = {
                 onInteraction()
                 onOpenDrawer(PlayerDrawerKind.SPEED, ControlButtonId.SPEED)
+            },
+        )
+
+        val aspectLabel = when (state.aspectRatioMode) {
+            "16:9" -> "16:9"
+            "4:3" -> "4:3"
+            "21:9" -> "21:9"
+            "zoom" -> "铺满"
+            else -> "画面"
+        }
+        PlaybackIconPillButton(
+            label = aspectLabel,
+            accent = CtrlInkSub,
+            isActive = state.aspectRatioMode != "fit",
+            modifier = Modifier.focusRequester(req(ControlButtonId.ASPECT)),
+            icon = { color -> AspectIcon(color = color, modifier = Modifier.size(17.dp)) },
+            onClick = {
+                onInteraction()
+                onOpenDrawer(PlayerDrawerKind.ASPECT, ControlButtonId.ASPECT)
             },
         )
 
@@ -196,31 +230,36 @@ fun PlaybackIconPillButton(
     icon: (@Composable (Color) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    val shape = RoundedCornerShape(999.dp)
     Surface(
         onClick = onClick,
         modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(999.dp)),
+        shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isActive) accent.copy(alpha = 0.22f) else Color(0xB3191B23),
-            focusedContainerColor = accent,
-            contentColor = CtrlInk,
-            focusedContentColor = Color(0xFF0C0E16),
+            containerColor = if (isActive) accent.copy(alpha = 0.22f) else RwTvFocusTokens.REST_BG,
+            focusedContainerColor = RwTvFocusTokens.FOCUSED_BG,
+            contentColor = RwTvFocusTokens.REST_INK,
+            focusedContentColor = RwTvFocusTokens.FOCUSED_INK,
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(
                 border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isActive) accent.copy(alpha = 0.55f) else Color(0x26FFFFFF),
+                    width = RwTvFocusTokens.REST_BORDER_WIDTH,
+                    color = if (isActive) accent.copy(alpha = 0.55f) else RwTvFocusTokens.REST_BORDER,
                 ),
+                shape = shape,
             ),
-            focusedBorder = Border(border = BorderStroke(2.dp, Color.White)),
+            focusedBorder = Border(
+                border = BorderStroke(RwTvFocusTokens.FOCUS_BORDER_WIDTH, RwTvFocusTokens.FOCUSED_BORDER),
+                shape = shape,
+            ),
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = RwTvFocusTokens.SCALE_CONTROL),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val contentColor = LocalContentColor.current
             if (icon != null) {
@@ -228,7 +267,7 @@ fun PlaybackIconPillButton(
             }
             Text(
                 text = label,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
             )

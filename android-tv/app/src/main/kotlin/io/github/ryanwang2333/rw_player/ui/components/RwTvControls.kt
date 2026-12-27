@@ -15,11 +15,12 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -45,10 +46,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -63,12 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.tv.material3.Border
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Surface
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import io.github.ryanwang2333.rw_player.ui.focus.LocalRwTvRowNav
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
@@ -142,9 +141,6 @@ class DoubleBackExitTracker(
     }
 }
 
-private val DefaultFieldBg = RwTvColors.SurfaceLow
-private val DefaultFieldFocusedBg = RwTvColors.SurfaceHigh
-private val DefaultFieldBorder = RwTvColors.RimBorder
 private val DefaultDialogBg = RwTvColors.SurfaceLow
 private val DefaultFocusAccent = RwTvColors.Primary
 private val DefaultConfirmAccent = RwTvColors.StatusOnline
@@ -153,13 +149,11 @@ private val DefaultTextSecondary = RwTvColors.OnSurfaceVariant
 private val DefaultToastBg = Color(0xEB191B23)
 
 /**
- * Android TV 标准极简输入组件（Step 2.2）：
- * - 行内始终是纯展示可聚焦 `Surface`（无绿框、无右侧提示文字、无占位示例），
- *   彻底根治滚动容器内动态焦点交接导致的闪焦、残框与锁死；
- * - 按确定键打开独立 `Dialog`，内嵌原生 Android `EditText`，完美兼容遥控器软键盘与实体键盘，
- *   打开时自动聚焦并将光标定位到末尾；关闭后稳定归还原行焦点。
+ * Android TV 标准极简输入组件（Step 2.2 延续）：
+ * - 行内始终是纯展示可聚焦 `Surface`，彻底根治滚动容器内动态焦点交接导致的闪焦、残框与锁死；
+ * - 按确定键打开独立 `Dialog`，内嵌原生 Android `EditText` + 淡入缩放动画；
+ * - 区分实值与占位文本对比度，关闭后稳定归还原行焦点。
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun RwTvTextField(
     label: String,
@@ -168,7 +162,7 @@ fun RwTvTextField(
     modifier: Modifier = Modifier,
     placeholder: String = "",
     isPassword: Boolean = false,
-    focusAccent: Color = DefaultFocusAccent,
+    @Suppress("UNUSED_PARAMETER") focusAccent: Color = DefaultFocusAccent,
     upTarget: FocusRequester? = null,
     downTarget: FocusRequester? = null,
     onExitLeft: (() -> Unit)? = null,
@@ -183,6 +177,7 @@ fun RwTvTextField(
     var showDialog by remember { mutableStateOf(false) }
     var dialogOpenedAtMs by remember { mutableLongStateOf(0L) }
     var suppressReopenUntilMs by remember { mutableLongStateOf(0L) }
+    var rowFocused by remember { mutableStateOf(false) }
 
     fun openDialog() {
         val now = SystemClock.elapsedRealtime()
@@ -208,17 +203,20 @@ fun RwTvTextField(
     }
 
     val displayValue = formatMaskedPassword(value, isPassword)
+    val isShowingPlaceholder = displayValue.isEmpty()
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            text = label,
-            color = DefaultTextSecondary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-        )
+        if (label.isNotBlank()) {
+            Text(
+                text = label,
+                color = DefaultTextSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
 
         RwTvListRowSurface(
             onClick = { openDialog() },
@@ -229,6 +227,7 @@ fun RwTvTextField(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(outerFocusRequester)
+                .onFocusChanged { rowFocused = it.isFocused }
                 .focusProperties {
                     up = resolvedUp ?: FocusRequester.Cancel
                     down = resolvedDown ?: FocusRequester.Cancel
@@ -244,13 +243,20 @@ fun RwTvTextField(
                     }
                 },
         ) {
+            val contentColor = LocalContentColor.current
+            val textColor = if (isShowingPlaceholder) {
+                if (rowFocused) contentColor.copy(alpha = 0.62f) else RwTvColors.TextMuted
+            } else {
+                contentColor
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
                 Text(
-                    text = if (displayValue.isNotEmpty()) displayValue else placeholder,
+                    text = if (!isShowingPlaceholder) displayValue else placeholder,
+                    color = textColor,
                     fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -261,7 +267,7 @@ fun RwTvTextField(
 
     if (showDialog) {
         TvNativeEditDialog(
-            title = label,
+            title = label.ifBlank { placeholder.ifBlank { "输入内容" } },
             initialValue = value,
             isPassword = isPassword,
             openedAtMs = dialogOpenedAtMs,
@@ -293,6 +299,11 @@ private fun TvNativeEditDialog(
     var editTextRef by remember { mutableStateOf<EditText?>(null) }
     val confirmBtnFocus = remember { FocusRequester() }
     val cancelBtnFocus = remember { FocusRequester() }
+
+    val enterAnim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        enterAnim.animateTo(1f, tween(durationMillis = 170))
+    }
 
     fun hideKeyboard() {
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -329,6 +340,8 @@ private fun TvNativeEditDialog(
             Column(
                 modifier = Modifier
                     .width(640.dp)
+                    .scale(0.95f + 0.05f * enterAnim.value)
+                    .alpha(enterAnim.value)
                     .clip(RoundedCornerShape(14.dp))
                     .background(DefaultDialogBg)
                     .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(14.dp))
@@ -370,7 +383,7 @@ private fun TvNativeEditDialog(
                             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
                             inputType = if (isPassword) {
                                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                            } else if (title.contains("地址")) {
+                            } else if (title.contains("地址") || title.contains("URL", ignoreCase = true)) {
                                 InputType.TYPE_CLASS_TEXT or
                                     InputType.TYPE_TEXT_VARIATION_URI or
                                     InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -488,6 +501,99 @@ private fun TvNativeEditDialog(
     }
 }
 
+/**
+ * TV 端安全二次确认弹窗（默认聚焦「取消」，防止遥控器连按误删数据）。
+ */
+@Composable
+fun RwTvConfirmDialog(
+    title: String,
+    message: String,
+    confirmLabel: String = "确认",
+    cancelLabel: String = "取消",
+    destructive: Boolean = true,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val cancelFocus = remember { FocusRequester() }
+    val confirmFocus = remember { FocusRequester() }
+    val enterAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        enterAnim.animateTo(1f, tween(durationMillis = 160))
+        withFrameNanos { }
+        runCatching { cancelFocus.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xA605070B)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(520.dp)
+                    .scale(0.95f + 0.05f * enterAnim.value)
+                    .alpha(enterAnim.value)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(RwTvColors.SurfaceLow)
+                    .border(
+                        1.dp,
+                        if (destructive) RwTvColors.ErrorStrong.copy(alpha = 0.55f) else RwTvColors.RimBorderStrong,
+                        RoundedCornerShape(16.dp),
+                    )
+                    .padding(horizontal = 28.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = if (destructive) RwTvColors.Error else RwTvColors.OnSurface,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = message,
+                    color = RwTvColors.OnSurfaceVariant,
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RwTvButton(
+                        label = cancelLabel,
+                        style = RwTvButtonStyle.SECONDARY,
+                        modifier = Modifier
+                            .focusRequester(cancelFocus)
+                            .rwHorizontalBoundary(isFirst = true, isLast = false),
+                        onClick = onCancel,
+                    )
+                    RwTvButton(
+                        label = confirmLabel,
+                        style = if (destructive) RwTvButtonStyle.DESTRUCTIVE else RwTvButtonStyle.PRIMARY,
+                        modifier = Modifier
+                            .focusRequester(confirmFocus)
+                            .rwHorizontalBoundary(isFirst = false, isLast = true),
+                        onClick = onConfirm,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun RwTvActionButton(
     label: String,
@@ -498,7 +604,7 @@ fun RwTvActionButton(
     onClick: () -> Unit,
 ) {
     val style = when {
-        selected || accent == DefaultConfirmAccent -> RwTvButtonStyle.PRIMARY
+        selected || accent == DefaultConfirmAccent || accent == RwTvColors.Primary -> RwTvButtonStyle.PRIMARY
         accent == RwTvColors.ErrorStrong -> RwTvButtonStyle.DESTRUCTIVE
         else -> RwTvButtonStyle.SECONDARY
     }

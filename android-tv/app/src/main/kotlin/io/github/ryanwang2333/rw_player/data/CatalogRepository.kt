@@ -1,5 +1,7 @@
 package io.github.ryanwang2333.rw_player.data
 
+import android.content.Context
+import io.github.ryanwang2333.rw_player.ui.image.RwImageLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -16,6 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
@@ -200,6 +203,21 @@ data class MusicTrack(
     val filePath: String,
     val sizeBytes: Long,
     val formatLabel: String,
+    val lrcPath: String? = null,
+    val coverPath: String? = null,
+)
+
+data class MusicSubFolder(
+    val name: String,
+    val fullPath: String,
+)
+
+data class MusicDirectoryListing(
+    val currentPath: String,
+    val folders: List<MusicSubFolder>,
+    val tracks: List<MusicTrack>,
+    val coverPath: String? = null,
+    val refreshedToken: String? = null,
 )
 
 /**
@@ -207,11 +225,13 @@ data class MusicTrack(
  * 严格对齐桌面端 `catalog_service.dart` / `catalog_models.dart` / `music_library_service.dart`：
  * 1. 显式 `catalog_url` -> 2. `<baseUrl>/.well-known/rw-player.json` ->
  * 3. 同主域 `catalog.<rest>/rw_catalog.json` -> 4. OpenList 根目录 `/rw_catalog.json`（404 静默）。
- * 手动跟随重定向，跨站跳转强制剥离 `Authorization` / `Referer` / `Cookie` / `Origin`。
+ * 支持本地磁盘缓存 + ETag `304` 增量校验，手动跟随重定向且跨站跳转剥离敏感头。
  */
 class CatalogRepository(
     private val openListClient: OpenListClient,
+    context: Context? = null,
 ) {
+    private val cacheDir: File? = context?.applicationContext?.cacheDir?.let { File(it, "rw_catalog_cache") }
     companion object {
         private const val MAX_REDIRECTS = 5
         private val json = Json {
@@ -388,6 +408,7 @@ class CatalogRepository(
             return when {
                 lower.endsWith(".ass") || lower.endsWith(".ssa") -> "text/x-ssa"
                 lower.endsWith(".vtt") -> "text/vtt"
+                lower.endsWith(".sub") -> "application/x-subrip"
                 else -> "application/x-subrip"
             }
         }
@@ -484,24 +505,150 @@ class CatalogRepository(
         return@withContext fetchFromOpenListRoot(activeSettings)
     }
 
-    suspend fun loadMusicTracks(settings: AppSettings): Result<Pair<List<MusicTrack>, String?>> = runCatching {
-        val normDir = AppSettings.normalizePath(settings.musicRootPath)
+    fun loadCachedCatalog(): CatalogSyncResult? {
+        val dir = cacheDir ?: return null
+        val jsonFile = File(dir, "catalog_cache.json")
+        if (!jsonFile.exists() || jsonFile.length() <= 0L) return null
+        return runCatching {
+            val raw = jsonFile.readText(Charsets.UTF_8)
+            val metaFile = File(dir, "catalog_cache.meta.json")
+            val meta = if (metaFile.exists()) {
+                runCatching { json.parseToJsonElement(metaFile.readText(Charsets.UTF_8)).jsonObject }.getOrNull()
+            } else {
+                null
+            }
+            val catalogUrl = meta?.get("catalog_url")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val kindName = meta?.get("source_kind")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val kind = runCatching { CatalogSourceKind.valueOf(kindName) }.getOrDefault(CatalogSourceKind.AUTO_DISCOVERED)
+            val parsed = parseCatalogJson(raw, requireV1 = false).copy(catalogUrl = catalogUrl)
+            CatalogSyncResult(
+                catalog = parsed,
+                sourceKind = kind,
+                catalogUrl = catalogUrl,
+            )
+        }.getOrNull()
+    }
+
+    fun diskCacheSizeBytes(): Long {
+        val dir = cacheDir ?: return 0L
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    fun clearDiskCache() {
+        val dir = cacheDir ?: return
+        runCatching { if (dir.exists()) dir.deleteRecursively() }
+    }
+
+    private fun saveCachedCatalog(
+        rawJson: String,
+        catalogUrl: String?,
+        sourceKind: CatalogSourceKind,
+        etag: String?,
+    ) {
+        val dir = cacheDir ?: return
+        runCatching {
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, "catalog_cache.json").writeText(rawJson, Charsets.UTF_8)
+            val metaObj = kotlinx.serialization.json.buildJsonObject {
+                if (!catalogUrl.isNullOrBlank()) put("catalog_url", kotlinx.serialization.json.JsonPrimitive(catalogUrl))
+                put("source_kind", kotlinx.serialization.json.JsonPrimitive(sourceKind.name))
+                if (!etag.isNullOrBlank()) put("etag", kotlinx.serialization.json.JsonPrimitive(etag))
+            }
+            File(dir, "catalog_cache.meta.json").writeText(metaObj.toString(), Charsets.UTF_8)
+        }
+    }
+
+    private fun readCachedEtagFor(url: String): String? {
+        val dir = cacheDir ?: return null
+        val metaFile = File(dir, "catalog_cache.meta.json")
+        if (!metaFile.exists()) return null
+        return runCatching {
+            val meta = json.parseToJsonElement(metaFile.readText(Charsets.UTF_8)).jsonObject
+            val cachedUrl = meta["catalog_url"]?.jsonPrimitive?.contentOrNull
+            if (cachedUrl == url) meta["etag"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } else null
+        }.getOrNull()
+    }
+
+    suspend fun loadMusicDirectory(
+        settings: AppSettings,
+        dirPath: String = settings.musicRootPath,
+    ): Result<MusicDirectoryListing> = runCatching {
+        val normDir = AppSettings.normalizePath(dirPath.ifBlank { AppSettings.DEFAULT_MUSIC_ROOT_PATH })
         val listing = openListClient.listDir(settings, normDir, perPage = 500)
+        val lrcByStem = mutableMapOf<String, String>()
+        var folderCoverPath: String? = null
+
+        for (entry in listing.entries) {
+            if (entry.isDir) continue
+            val lower = entry.name.lowercase()
+            val fullPath = AppSettings.normalizePath(if (normDir == "/") "/${entry.name}" else "$normDir/${entry.name}")
+            if (lower.endsWith(".lrc")) {
+                val stem = entry.name.substringBeforeLast('.').lowercase()
+                lrcByStem[stem] = fullPath
+            } else if (folderCoverPath == null &&
+                (lower == "cover.jpg" || lower == "cover.jpeg" || lower == "cover.png" || lower == "cover.webp" ||
+                    lower == "folder.jpg" || lower == "folder.jpeg" || lower == "folder.png" || lower == "folder.webp" ||
+                    lower == "front.jpg" || lower == "front.jpeg" || lower == "front.png" || lower == "front.webp")
+            ) {
+                folderCoverPath = fullPath
+            }
+        }
+
+        val folders = listing.entries
+            .filter { it.isDir }
+            .sortedWith { a, b -> CatalogViewHelpers.naturalCompare(a.name, b.name) }
+            .map { entry ->
+                val fullPath = AppSettings.normalizePath(if (normDir == "/") "/${entry.name}" else "$normDir/${entry.name}")
+                MusicSubFolder(name = entry.name, fullPath = fullPath)
+            }
+
         val tracks = listing.entries
             .filter { !it.isDir && it.isAudio }
+            .sortedWith { a, b -> CatalogViewHelpers.naturalCompare(a.name, b.name) }
             .map { entry ->
-                val fullPath = AppSettings.normalizePath(
-                    if (normDir == "/") "/${entry.name}" else "$normDir/${entry.name}",
-                )
+                val fullPath = AppSettings.normalizePath(if (normDir == "/") "/${entry.name}" else "$normDir/${entry.name}")
+                val stem = entry.name.substringBeforeLast('.').lowercase()
                 MusicTrack(
                     title = entry.name.substringBeforeLast('.').ifBlank { entry.name },
                     fileName = entry.name,
                     filePath = fullPath,
                     sizeBytes = entry.size,
                     formatLabel = formatLabelForAudio(entry.name),
+                    lrcPath = lrcByStem[stem],
+                    coverPath = folderCoverPath,
                 )
             }
-        tracks to listing.refreshedToken
+
+        MusicDirectoryListing(
+            currentPath = normDir,
+            folders = folders,
+            tracks = tracks,
+            coverPath = folderCoverPath,
+            refreshedToken = listing.refreshedToken,
+        )
+    }
+
+    suspend fun loadMusicTracks(settings: AppSettings): Result<Pair<List<MusicTrack>, String?>> =
+        loadMusicDirectory(settings, settings.musicRootPath).map { it.tracks to it.refreshedToken }
+
+    suspend fun fetchTextFromProxyUrl(url: String, maxBytes: Int = 512 * 1024): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", OpenListClient.USER_AGENT)
+                .get()
+                .build()
+            openListClient.httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val bytes = resp.body?.bytes() ?: return@runCatching null
+                if (bytes.size > maxBytes) {
+                    String(bytes, 0, maxBytes, Charsets.UTF_8)
+                } else {
+                    String(bytes, Charsets.UTF_8)
+                }
+            }
+        }.getOrNull()
     }
 
     private fun probeWellKnown(settings: AppSettings): String? {
@@ -538,18 +685,28 @@ class CatalogRepository(
         return try {
             val headers = mutableMapOf("Accept" to "application/json")
             if (activeToken.isNotBlank()) headers["Authorization"] = "Bearer $activeToken"
+            readCachedEtagFor(url)?.let { headers["If-None-Match"] = it }
 
-            var (code, body) = getFollowingRedirectsSafely(openListClient.httpClient, url, headers)
+            var (code, body, respEtag) = getFollowingRedirectsSafelyWithEtag(openListClient.httpClient, url, headers)
             if (code == 401 && usingOpenListJwt && settings.canLoginOpenList) {
                 activeToken = openListClient.login(settings.baseUrl, settings.username, settings.password)
                 refreshedToken = activeToken
                 headers["Authorization"] = "Bearer $activeToken"
-                val retry = getFollowingRedirectsSafely(openListClient.httpClient, url, headers)
+                val retry = getFollowingRedirectsSafelyWithEtag(openListClient.httpClient, url, headers)
                 code = retry.first
                 body = retry.second
+                respEtag = retry.third
             }
 
             when {
+                code == 304 -> {
+                    val cached = loadCachedCatalog()
+                    if (cached != null && cached.catalog.items.isNotEmpty()) {
+                        cached.copy(sourceKind = kind, catalogUrl = url, refreshedToken = refreshedToken)
+                    } else {
+                        CatalogSyncResult(sourceKind = kind, catalogUrl = url, refreshedToken = refreshedToken)
+                    }
+                }
                 code == 404 -> CatalogSyncResult(
                     sourceKind = kind,
                     catalogUrl = url,
@@ -563,12 +720,16 @@ class CatalogRepository(
                     refreshedToken = refreshedToken,
                     errorMessage = "拉取索引失败（HTTP $code）",
                 )
-                else -> CatalogSyncResult(
-                    catalog = parseCatalogJson(body, requireV1 = requireV1).copy(catalogUrl = url),
-                    sourceKind = kind,
-                    catalogUrl = url,
-                    refreshedToken = refreshedToken,
-                )
+                else -> {
+                    val parsed = parseCatalogJson(body, requireV1 = requireV1).copy(catalogUrl = url)
+                    saveCachedCatalog(body, url, kind, respEtag)
+                    CatalogSyncResult(
+                        catalog = parsed,
+                        sourceKind = kind,
+                        catalogUrl = url,
+                        refreshedToken = refreshedToken,
+                    )
+                }
             }
         } catch (t: Throwable) {
             CatalogSyncResult(
@@ -643,6 +804,15 @@ class CatalogRepository(
         initialUrl: String,
         headers: Map<String, String>,
     ): Pair<Int, String> {
+        val (code, body, _) = getFollowingRedirectsSafelyWithEtag(client, initialUrl, headers)
+        return code to body
+    }
+
+    private fun getFollowingRedirectsSafelyWithEtag(
+        client: OkHttpClient,
+        initialUrl: String,
+        headers: Map<String, String>,
+    ): Triple<Int, String, String?> {
         var currentUrl = initialUrl
         val activeHeaders = headers.toMutableMap()
 
@@ -658,28 +828,18 @@ class CatalogRepository(
                 if (code in setOf(301, 302, 303, 307, 308)) {
                     val location = resp.header("Location")?.trim().orEmpty()
                     if (location.isEmpty() || hop == MAX_REDIRECTS) {
-                        return code to ""
+                        return Triple(code, "", null)
                     }
                     val nextUrl = URI(currentUrl).resolve(location).toString()
-                    if (!sameOrigin(currentUrl, nextUrl)) {
+                    if (!RwImageLoader.isSameOrigin(currentUrl, nextUrl)) {
                         activeHeaders.keys.removeAll { it.lowercase() in SENSITIVE_HEADERS }
                     }
                     currentUrl = nextUrl
                 } else {
-                    return code to resp.body?.string().orEmpty()
+                    return Triple(code, resp.body?.string().orEmpty(), resp.header("ETag"))
                 }
             }
         }
-        return 500 to ""
-    }
-
-    private fun sameOrigin(a: String, b: String): Boolean {
-        val ua = runCatching { URI(a) }.getOrNull() ?: return false
-        val ub = runCatching { URI(b) }.getOrNull() ?: return false
-        val pa = if (ua.port > 0) ua.port else if (ua.scheme.equals("https", true)) 443 else 80
-        val pb = if (ub.port > 0) ub.port else if (ub.scheme.equals("https", true)) 443 else 80
-        return ua.scheme.equals(ub.scheme, true) &&
-            ua.host.equals(ub.host, true) &&
-            pa == pb
+        return Triple(500, "", null)
     }
 }

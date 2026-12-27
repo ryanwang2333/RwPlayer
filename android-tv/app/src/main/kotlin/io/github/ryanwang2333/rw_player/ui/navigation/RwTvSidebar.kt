@@ -1,9 +1,7 @@
 package io.github.ryanwang2333.rw_player.ui.navigation
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -39,13 +38,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.LocalContentColor
-import androidx.tv.material3.Surface
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import io.github.ryanwang2333.rw_player.ui.components.RwTvListRowSurface
@@ -55,36 +50,52 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 enum class TvNavTab(val label: String) {
+    SEARCH("搜索"),
     MOVIES("电影"),
     SERIES("剧集"),
     ANIME("动漫"),
     MUSIC("音乐"),
+    FAVORITES("收藏"),
+    HISTORY("历史"),
+    FILES("文件"),
     SETTINGS("设置"),
     DIAGNOSTICS("诊断"),
 }
 
-val SIDEBAR_WIDTH = 168.dp
+val SIDEBAR_WIDTH = 172.dp
 
 /**
  * 1:1 复刻 Windows 桌面端 `desktop_shell.dart` 的固定常驻展开侧边栏：
- * - 固定宽度 `168.dp`，在 `Row` 左侧独立占位，**绝不覆盖遮挡右侧主内容区**；
- * - 上区导航：电影 / 剧集 / 动漫 / 音乐；
- * - 底部导航：刷新（动作按钮）/ 设置 / 诊断；
- * - 扁平克制的圆角 `12.dp` `#282A32` 选中态（无多余左侧竖条、无夸张缩放与粗白框）。
+ * - 固定宽度 `172.dp`，在 `Row` 左侧独立占位，绝不覆盖遮挡右侧主内容区；
+ * - 媒体库：`搜索` / `电影` / `剧集` / `动漫` / `音乐`；
+ * - 个人区：`收藏` / `历史` / `文件`；
+ * - 底部区：`刷新`（动作项）/ `设置` / `诊断` + 后台音乐正在播放指示。
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun RwTvSidebar(
     currentTab: TvNavTab,
     tabFocusRequesters: Map<TvNavTab, FocusRequester>,
     refreshFocusRequester: FocusRequester,
     isSyncing: Boolean,
+    isConnected: Boolean = false,
+    nowPlayingTitle: String? = null,
     onSelectTab: (TvNavTab) -> Unit,
     onRefresh: () -> Unit,
     onExitRight: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val topTabs = listOf(TvNavTab.MOVIES, TvNavTab.SERIES, TvNavTab.ANIME, TvNavTab.MUSIC)
+    val libraryTabs = listOf(
+        TvNavTab.SEARCH,
+        TvNavTab.MOVIES,
+        TvNavTab.SERIES,
+        TvNavTab.ANIME,
+        TvNavTab.MUSIC,
+    )
+    val personalTabs = listOf(
+        TvNavTab.FAVORITES,
+        TvNavTab.HISTORY,
+        TvNavTab.FILES,
+    )
     val bottomTabs = listOf(TvNavTab.SETTINGS, TvNavTab.DIAGNOSTICS)
 
     Column(
@@ -93,25 +104,25 @@ fun RwTvSidebar(
             .fillMaxHeight()
             .background(RwTvColors.SurfaceLow)
             .focusGroup()
-            .padding(horizontal = 12.dp, vertical = 18.dp),
+            .padding(horizontal = 12.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.Start,
     ) {
-        // 顶部品牌 Logo（1:1 对齐桌面端 #B4C5FF 圆角方块 + #002A78 播放三角）
+        // 顶部品牌 Logo + 在线绿点（对齐桌面端）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(28.dp)
                     .clip(RoundedCornerShape(RwTvRadii.BASE.dp))
                     .background(RwTvColors.Primary),
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(modifier = Modifier.size(14.dp)) {
+                Canvas(modifier = Modifier.size(13.dp)) {
                     val tri = Path().apply {
                         moveTo(size.width * 0.24f, size.height * 0.14f)
                         lineTo(size.width * 0.86f, size.height * 0.50f)
@@ -124,27 +135,70 @@ fun RwTvSidebar(
             Text(
                 text = "RW Player",
                 color = RwTvColors.OnSurface,
-                fontSize = 15.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (isConnected) RwTvColors.StatusOnline else RwTvColors.TextMuted.copy(alpha = 0.45f)),
             )
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // 上区导航：电影 / 剧集 / 动漫 / 音乐
+        // 上区：搜索 + 媒体库（搜索 / 电影 / 剧集 / 动漫 / 音乐）
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            topTabs.forEachIndexed { idx, tab ->
+            libraryTabs.forEachIndexed { idx, tab ->
                 val req = tabFocusRequesters[tab] ?: FocusRequester.Default
-                val upReq = if (idx > 0) tabFocusRequesters[topTabs[idx - 1]] else null
-                val downReq = if (idx < topTabs.lastIndex) tabFocusRequesters[topTabs[idx + 1]] else refreshFocusRequester
+                val upReq = if (idx > 0) tabFocusRequesters[libraryTabs[idx - 1]] else null
+                val downReq = if (idx < libraryTabs.lastIndex) {
+                    tabFocusRequesters[libraryTabs[idx + 1]]
+                } else {
+                    tabFocusRequesters[personalTabs.first()]
+                }
                 SidebarNavItem(
                     label = tab.label,
                     selected = tab == currentTab,
-                    icon = { tint -> SidebarIcon(tab = tab, tint = tint, modifier = Modifier.size(18.dp)) },
+                    icon = { tint -> SidebarIcon(tab = tab, tint = tint, modifier = Modifier.size(17.dp)) },
+                    focusRequester = req,
+                    upTarget = upReq,
+                    downTarget = downReq,
+                    onExitRight = onExitRight,
+                    onClick = { onSelectTab(tab) },
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // 中区：个人库（收藏 / 历史 / 文件）
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            personalTabs.forEachIndexed { idx, tab ->
+                val req = tabFocusRequesters[tab] ?: FocusRequester.Default
+                val upReq = if (idx == 0) {
+                    tabFocusRequesters[libraryTabs.last()]
+                } else {
+                    tabFocusRequesters[personalTabs[idx - 1]]
+                }
+                val downReq = if (idx < personalTabs.lastIndex) {
+                    tabFocusRequesters[personalTabs[idx + 1]]
+                } else {
+                    refreshFocusRequester
+                }
+                SidebarNavItem(
+                    label = tab.label,
+                    selected = tab == currentTab,
+                    icon = { tint -> SidebarIcon(tab = tab, tint = tint, modifier = Modifier.size(17.dp)) },
                     focusRequester = req,
                     upTarget = upReq,
                     downTarget = downReq,
@@ -156,17 +210,41 @@ fun RwTvSidebar(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // 下区导航：刷新 / 设置 / 诊断（对齐桌面端留白分隔）
+        // 后台音乐迷你提示条（仅当音乐正在播且不在音乐页时显示，不可抢焦只做视觉提示）
+        if (!nowPlayingTitle.isNullOrBlank() && currentTab != TvNavTab.MUSIC) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(RwTvColors.Primary.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                SidebarIcon(tab = TvNavTab.MUSIC, tint = RwTvColors.Primary, modifier = Modifier.size(13.dp))
+                Text(
+                    text = nowPlayingTitle,
+                    color = RwTvColors.Primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // 下区：刷新 / 设置 / 诊断
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             SidebarNavItem(
                 label = if (isSyncing) "同步中..." else "刷新",
                 selected = false,
-                icon = { tint -> RefreshIcon(tint = tint, modifier = Modifier.size(18.dp)) },
+                icon = { tint -> RefreshIcon(tint = tint, modifier = Modifier.size(17.dp)) },
                 focusRequester = refreshFocusRequester,
-                upTarget = tabFocusRequesters[TvNavTab.MUSIC],
+                upTarget = tabFocusRequesters[personalTabs.last()],
                 downTarget = tabFocusRequesters[TvNavTab.SETTINGS],
                 onExitRight = onExitRight,
                 onClick = onRefresh,
@@ -179,7 +257,7 @@ fun RwTvSidebar(
                 SidebarNavItem(
                     label = tab.label,
                     selected = tab == currentTab,
-                    icon = { tint -> SidebarIcon(tab = tab, tint = tint, modifier = Modifier.size(18.dp)) },
+                    icon = { tint -> SidebarIcon(tab = tab, tint = tint, modifier = Modifier.size(17.dp)) },
                     focusRequester = req,
                     upTarget = upReq,
                     downTarget = downReq,
@@ -216,7 +294,7 @@ private fun SidebarNavItem(
         shape = RoundedCornerShape(RwTvRadii.PILL.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .height(35.dp)
             .focusRequester(focusRequester)
             .focusProperties {
                 up = upTarget ?: FocusRequester.Cancel
@@ -237,7 +315,7 @@ private fun SidebarNavItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .padding(horizontal = 13.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -263,6 +341,21 @@ private fun SidebarIcon(
         val h = size.height
         val stroke = Stroke(width = w * 0.088f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         when (tab) {
+            TvNavTab.SEARCH -> {
+                drawCircle(
+                    color = tint,
+                    radius = w * 0.28f,
+                    center = Offset(w * 0.43f, h * 0.43f),
+                    style = stroke,
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.63f, h * 0.63f),
+                    end = Offset(w * 0.86f, h * 0.86f),
+                    strokeWidth = w * 0.095f,
+                    cap = StrokeCap.Round,
+                )
+            }
             TvNavTab.MOVIES -> {
                 drawRoundRect(
                     color = tint,
@@ -286,7 +379,6 @@ private fun SidebarIcon(
                 drawLine(tint, Offset(w * 0.34f, h * 0.84f), Offset(w * 0.66f, h * 0.84f), strokeWidth = w * 0.088f, cap = StrokeCap.Round)
             }
             TvNavTab.ANIME -> {
-                // 四角星芒（对齐桌面端 auto_awesome）
                 val cx = w * 0.46f
                 val cy = h * 0.52f
                 val outer = w * 0.34f
@@ -316,8 +408,40 @@ private fun SidebarIcon(
                 drawCircle(tint, radius = w * 0.11f, center = Offset(w * 0.30f, h * 0.72f))
                 drawCircle(tint, radius = w * 0.11f, center = Offset(w * 0.70f, h * 0.64f))
             }
+            TvNavTab.FAVORITES -> {
+                val heart = Path().apply {
+                    moveTo(w * 0.50f, h * 0.82f)
+                    cubicTo(w * 0.16f, h * 0.60f, w * 0.10f, h * 0.34f, w * 0.28f, h * 0.22f)
+                    cubicTo(w * 0.40f, h * 0.14f, w * 0.50f, h * 0.26f, w * 0.50f, h * 0.33f)
+                    cubicTo(w * 0.50f, h * 0.26f, w * 0.60f, h * 0.14f, w * 0.72f, h * 0.22f)
+                    cubicTo(w * 0.90f, h * 0.34f, w * 0.84f, h * 0.60f, w * 0.50f, h * 0.82f)
+                    close()
+                }
+                drawPath(heart, color = tint, style = stroke)
+            }
+            TvNavTab.HISTORY -> {
+                drawCircle(
+                    color = tint,
+                    radius = w * 0.34f,
+                    center = Offset(w * 0.50f, h * 0.50f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.50f, h * 0.30f), Offset(w * 0.50f, h * 0.52f), strokeWidth = w * 0.088f, cap = StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.50f, h * 0.52f), Offset(w * 0.64f, h * 0.62f), strokeWidth = w * 0.088f, cap = StrokeCap.Round)
+            }
+            TvNavTab.FILES -> {
+                val folder = Path().apply {
+                    moveTo(w * 0.14f, h * 0.26f)
+                    lineTo(w * 0.42f, h * 0.26f)
+                    lineTo(w * 0.50f, h * 0.35f)
+                    lineTo(w * 0.86f, h * 0.35f)
+                    lineTo(w * 0.86f, h * 0.78f)
+                    lineTo(w * 0.14f, h * 0.78f)
+                    close()
+                }
+                drawPath(folder, color = tint, style = stroke)
+            }
             TvNavTab.SETTINGS -> {
-                // 真正的 8 齿齿轮图标
                 val cx = w * 0.50f
                 val cy = h * 0.50f
                 drawCircle(tint, radius = w * 0.16f, center = Offset(cx, cy), style = stroke)

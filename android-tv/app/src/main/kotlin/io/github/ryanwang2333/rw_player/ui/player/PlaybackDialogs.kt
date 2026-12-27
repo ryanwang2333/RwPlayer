@@ -3,6 +3,7 @@ package io.github.ryanwang2333.rw_player.ui.player
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,8 +18,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,43 +36,70 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import io.github.ryanwang2333.rw_player.ui.components.RwTvFocusTokens
+import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 
-private val DlgAccent = Color(0xFF38BDF8)
-private val DlgInk = Color(0xFFF8FAFC)
-private val DlgInkMuted = Color(0xFF94A3B8)
-private val DlgBg = Color(0xEB0E141F)
+private val DlgBg = Color(0xFA11131B)
+private val DlgInkMuted = RwTvColors.TextMuted
 
-private val SUPPORTED_PLAYBACK_SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+private val SUPPORTED_PLAYBACK_SPEEDS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+private val SUPPORTED_ASPECT_RATIOS = listOf(
+    "fit" to "自动适应（原始比例）",
+    "16:9" to "16:9 宽屏",
+    "4:3" to "4:3 经典",
+    "21:9" to "21:9 电影宽幅",
+    "zoom" to "铺满裁剪",
+)
 
 /**
- * 移植自 Wholphin `PlaybackDialog.kt` 选单理念的暗黑 TV 焦点侧栏：
- * - 支持音轨、字幕（内封 ASS/PGS/SRT + 同目录外挂 + 关闭）、倍速（0.75x–2.0x）；
- * - 优先聚焦当前已选中项，返回键平滑退回控制层。
+ * 暗黑 TV 焦点选单侧栏（严格焦点围栏，按 ←/→ 绝不穿透至背后 HUD）：
+ * 支持选集、音轨、字幕、倍速（0.5x–2.0x）、画面比例，统一采用 `RwTvFocusTokens`。
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun PlaybackSelectionDrawer(
     drawer: PlayerDrawerKind,
     state: PlayerOverlayState,
     firstFocus: FocusRequester,
+    onSelectEpisode: (Int) -> Unit,
     onSelectAudio: (String) -> Unit,
     onSelectSubtitle: (String) -> Unit,
     onSelectSpeed: (Float) -> Unit,
+    onSelectAspect: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val title = when (drawer) {
+        PlayerDrawerKind.EPISODES -> "选集切换"
         PlayerDrawerKind.AUDIO -> "音轨选择"
         PlayerDrawerKind.SUBTITLE -> "字幕选择"
         PlayerDrawerKind.SPEED -> "播放倍速"
+        PlayerDrawerKind.ASPECT -> "画面比例"
         PlayerDrawerKind.NONE -> ""
+    }
+
+    val isEmptyList = when (drawer) {
+        PlayerDrawerKind.EPISODES -> state.episodes.isEmpty()
+        PlayerDrawerKind.AUDIO -> state.audioTracks.isEmpty()
+        PlayerDrawerKind.SUBTITLE -> state.subtitleTracks.isEmpty()
+        PlayerDrawerKind.SPEED, PlayerDrawerKind.ASPECT, PlayerDrawerKind.NONE -> false
     }
 
     Column(
         modifier = Modifier
-            .width(348.dp)
+            .width(356.dp)
             .fillMaxHeight()
             .background(DlgBg)
-            .border(width = 1.dp, color = Color(0x26FFFFFF))
+            .border(width = 1.dp, color = RwTvColors.RimBorder)
+            .focusGroup()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)
+                ) {
+                    // 严格锁定左右边界，防止焦点穿透至背后仍可见的 HUD 控件
+                    true
+                } else {
+                    false
+                }
+            }
             .padding(horizontal = 20.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -76,7 +110,7 @@ fun PlaybackSelectionDrawer(
         ) {
             Text(
                 text = title,
-                color = DlgInk,
+                color = RwTvColors.OnSurface,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -94,6 +128,22 @@ fun PlaybackSelectionDrawer(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (drawer) {
+                PlayerDrawerKind.EPISODES -> {
+                    if (state.episodes.isEmpty()) {
+                        Text("暂无可选剧集", color = DlgInkMuted, fontSize = 13.sp)
+                    } else {
+                        val targetIdx = state.episodes.indexOfFirst { it.isCurrent }.coerceAtLeast(0)
+                        state.episodes.forEachIndexed { idx, ep ->
+                            DrawerOptionRow(
+                                label = ep.label,
+                                meta = ep.subLabel,
+                                selected = ep.isCurrent,
+                                modifier = if (idx == targetIdx) Modifier.focusRequester(firstFocus) else Modifier,
+                                onClick = { onSelectEpisode(ep.index) },
+                            )
+                        }
+                    }
+                }
                 PlayerDrawerKind.AUDIO -> {
                     if (state.audioTracks.isEmpty()) {
                         Text("暂无可选音轨", color = DlgInkMuted, fontSize = 13.sp)
@@ -111,15 +161,19 @@ fun PlaybackSelectionDrawer(
                     }
                 }
                 PlayerDrawerKind.SUBTITLE -> {
-                    val targetIdx = state.subtitleTracks.indexOfFirst { it.selected }.coerceAtLeast(0)
-                    state.subtitleTracks.forEachIndexed { idx, opt ->
-                        DrawerOptionRow(
-                            label = opt.label,
-                            meta = opt.meta,
-                            selected = opt.selected,
-                            modifier = if (idx == targetIdx) Modifier.focusRequester(firstFocus) else Modifier,
-                            onClick = { onSelectSubtitle(opt.id) },
-                        )
+                    if (state.subtitleTracks.isEmpty()) {
+                        Text("暂无可选字幕", color = DlgInkMuted, fontSize = 13.sp)
+                    } else {
+                        val targetIdx = state.subtitleTracks.indexOfFirst { it.selected }.coerceAtLeast(0)
+                        state.subtitleTracks.forEachIndexed { idx, opt ->
+                            DrawerOptionRow(
+                                label = opt.label,
+                                meta = opt.meta,
+                                selected = opt.selected,
+                                modifier = if (idx == targetIdx) Modifier.focusRequester(firstFocus) else Modifier,
+                                onClick = { onSelectSubtitle(opt.id) },
+                            )
+                        }
                     }
                 }
                 PlayerDrawerKind.SPEED -> {
@@ -136,18 +190,29 @@ fun PlaybackSelectionDrawer(
                         )
                     }
                 }
+                PlayerDrawerKind.ASPECT -> {
+                    val targetIdx = SUPPORTED_ASPECT_RATIOS.indexOfFirst {
+                        it.first == state.aspectRatioMode
+                    }.coerceAtLeast(0)
+                    SUPPORTED_ASPECT_RATIOS.forEachIndexed { idx, (mode, label) ->
+                        DrawerOptionRow(
+                            label = label,
+                            meta = "",
+                            selected = state.aspectRatioMode == mode,
+                            modifier = if (idx == targetIdx) Modifier.focusRequester(firstFocus) else Modifier,
+                            onClick = { onSelectAspect(mode) },
+                        )
+                    }
+                }
                 PlayerDrawerKind.NONE -> Unit
             }
         }
 
         PlaybackIconPillButton(
             label = "关闭",
-            accent = Color(0xFFCBD5E1),
-            modifier = if (drawer == PlayerDrawerKind.AUDIO && state.audioTracks.isEmpty()) {
-                Modifier.focusRequester(firstFocus)
-            } else {
-                Modifier
-            },
+            accent = RwTvColors.OnSurfaceVariant,
+            modifier = (if (isEmptyList) Modifier.focusRequester(firstFocus) else Modifier)
+                .focusProperties { down = FocusRequester.Cancel },
             onClick = onClose,
         )
     }
@@ -162,24 +227,29 @@ private fun DrawerOptionRow(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val shape = RoundedCornerShape(10.dp)
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
+        shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) DlgAccent.copy(alpha = 0.22f) else Color(0xFF1A2232),
-            focusedContainerColor = DlgAccent,
-            contentColor = DlgInk,
-            focusedContentColor = Color(0xFF06131E),
+            containerColor = if (selected) RwTvFocusTokens.ACTIVE_BG else RwTvColors.SurfaceLow,
+            focusedContainerColor = RwTvFocusTokens.FOCUSED_BG,
+            contentColor = RwTvFocusTokens.REST_INK,
+            focusedContentColor = RwTvFocusTokens.FOCUSED_INK,
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(
                 border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) DlgAccent else Color(0x22FFFFFF),
+                    width = RwTvFocusTokens.REST_BORDER_WIDTH,
+                    color = if (selected) RwTvFocusTokens.ACTIVE_BORDER else RwTvFocusTokens.REST_BORDER,
                 ),
+                shape = shape,
             ),
-            focusedBorder = Border(border = BorderStroke(2.dp, Color.White)),
+            focusedBorder = Border(
+                border = BorderStroke(RwTvFocusTokens.FOCUS_BORDER_WIDTH, RwTvFocusTokens.FOCUSED_BORDER),
+                shape = shape,
+            ),
         ),
     ) {
         val contentColor = LocalContentColor.current

@@ -47,6 +47,16 @@ data class AppSettings(
     val hdrMode: String = "auto",
     @SerialName("external_player_package")
     val externalPlayerPackage: String = "",
+    @SerialName("preferred_audio_lang")
+    val preferredAudioLang: String = "auto",
+    @SerialName("preferred_subtitle_lang")
+    val preferredSubtitleLang: String = "zh",
+    @SerialName("subtitle_scale")
+    val subtitleScale: Float = 1.0f,
+    @SerialName("auto_play_next_episode")
+    val autoPlayNextEpisode: Boolean = true,
+    @SerialName("aspect_ratio_mode")
+    val aspectRatioMode: String = "fit",
 ) {
     companion object {
         const val MODE_OPENLIST_API = "openlist_api"
@@ -116,6 +126,24 @@ data class AppSettings(
         },
         hdrMode = if (hdrMode.trim().lowercase() == "hdr10_only") "hdr10_only" else "auto",
         externalPlayerPackage = externalPlayerPackage.trim(),
+        preferredAudioLang = when (preferredAudioLang.trim().lowercase()) {
+            "zh", "en", "ja" -> preferredAudioLang.trim().lowercase()
+            else -> "auto"
+        },
+        preferredSubtitleLang = when (preferredSubtitleLang.trim().lowercase()) {
+            "zh", "en", "ja", "auto", "off" -> preferredSubtitleLang.trim().lowercase()
+            else -> "zh"
+        },
+        subtitleScale = when {
+            subtitleScale <= 0.92f -> 0.85f
+            subtitleScale <= 1.1f -> 1.0f
+            subtitleScale <= 1.3f -> 1.2f
+            else -> 1.4f
+        },
+        aspectRatioMode = when (aspectRatioMode.trim().lowercase()) {
+            "16:9", "4:3", "21:9", "zoom" -> aspectRatioMode.trim().lowercase()
+            else -> "fit"
+        },
     )
 }
 

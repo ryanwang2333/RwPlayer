@@ -1,8 +1,10 @@
 package io.github.ryanwang2333.rw_player.ui.home
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -18,8 +20,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -33,13 +37,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -49,19 +56,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.ImageLoader
 import io.github.ryanwang2333.rw_player.data.CatalogItem
+import io.github.ryanwang2333.rw_player.data.CatalogResumeInfo
 import io.github.ryanwang2333.rw_player.data.CatalogViewHelpers
 import io.github.ryanwang2333.rw_player.data.GridDirection
 import io.github.ryanwang2333.rw_player.data.GridNavTarget
 import io.github.ryanwang2333.rw_player.data.RwCatalog
+import io.github.ryanwang2333.rw_player.data.UserLibraryLogic
+import io.github.ryanwang2333.rw_player.data.WatchProgressRecord
 import io.github.ryanwang2333.rw_player.ui.components.RwBadgeTone
 import io.github.ryanwang2333.rw_player.ui.components.RwMetaBadge
 import io.github.ryanwang2333.rw_player.ui.components.RwTvButton
@@ -72,6 +76,7 @@ import io.github.ryanwang2333.rw_player.ui.focus.ProvideRwTvPivotScroll
 import io.github.ryanwang2333.rw_player.ui.focus.rwHorizontalBoundary
 import io.github.ryanwang2333.rw_player.ui.image.RwBackdropImage
 import io.github.ryanwang2333.rw_player.ui.image.RwPosterImage
+import io.github.ryanwang2333.rw_player.ui.image.RwShimmerBox
 import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
 import io.github.ryanwang2333.rw_player.ui.theme.RwTvRadii
 import io.github.ryanwang2333.rw_player.ui.theme.tabularTextStyle
@@ -79,19 +84,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 1:1 复刻 Windows 桌面端 `app/lib/ui/desktop/library_wall_page.dart`：
- * - 与左侧固定常驻侧边栏并排，按 `mediaType`（`"movie"` / `"series"` / `"anime"`）分别渲染；
- * - 顶部圆角 `20.dp` 右 70% 原色剧照 + 左羽化融合 Hero 聚光灯（`#12141E`）；
- * - 标题 + 数量胶囊 + **真实类型（Genre）与地区（Region）筛选胶囊排**（选中态 `inverseSurface #E1E2ED`）；
- * - 单层纵向 **5 列等宽 2:3 竖版海报网格** + 60 部内存安全阀 + 确定性 `(row, col)` D-Pad 焦点拓扑。
+ * 1:1 对齐 Windows 桌面端 `library_wall_page.dart` 的影视海报墙：
+ * - 顶部圆角 `20.dp` 右 70% 原色剧照 + 左羽化融合 Hero 聚光灯（优先展示最近观看续播）；
+ * - 标题 + 数量胶囊 + 真实类型（Genre）与地区（Region）筛选胶囊排；
+ * - 单层纵向 5 列等宽 2:3 竖版海报网格 + 60 部内存安全阀 + 确定性 `(row, col)` D-Pad 焦点拓扑；
+ * - 同步期展示 5 列 Shimmer 骨架屏，筛选切换与 Hero 切图均带流畅动效。
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun HomeMoviesScreen(
     mediaType: String,
     catalog: RwCatalog,
     imageLoader: ImageLoader,
     authToken: String?,
+    progressMap: Map<String, WatchProgressRecord>,
     isSyncing: Boolean,
     focusSignal: Int,
     detailCloseSignal: Int,
@@ -126,6 +131,7 @@ fun HomeMoviesScreen(
     var selectedGenre by remember(mediaType) { mutableStateOf("全部") }
     var selectedRegion by remember(mediaType) { mutableStateOf("全部地区") }
     var loadedLimit by remember(mediaType) { mutableIntStateOf(CatalogViewHelpers.POSTER_GRID_PAGE_SIZE) }
+    var pendingFocusIndex by remember { mutableIntStateOf(-1) }
 
     LaunchedEffect(genres, regions) {
         if (selectedGenre != "全部" && selectedGenre !in genres) selectedGenre = "全部"
@@ -147,7 +153,9 @@ fun HomeMoviesScreen(
         )
     }
 
-    val defaultHero = remember(categoryItems) { CatalogViewHelpers.pickHeroItemFromList(categoryItems) }
+    val defaultHero = remember(categoryItems, progressMap) {
+        UserLibraryLogic.pickHeroItem(categoryItems, progressMap)
+    }
     var candidateHero by remember(mediaType, defaultHero?.id) { mutableStateOf(defaultHero) }
     var activeHero by remember(mediaType, defaultHero?.id) { mutableStateOf(defaultHero) }
 
@@ -175,6 +183,18 @@ fun HomeMoviesScreen(
 
     var hasInitialFocused by remember(mediaType) { mutableStateOf(false) }
     var transientDetailReturnItemId by remember { mutableStateOf<String?>(null) }
+    var detailReturnFromHero by remember { mutableStateOf(false) }
+
+    // 根治「加载更多」陈旧闭包丢焦：扩容重建 cellFocusRequesters 后再落焦目标新条目
+    LaunchedEffect(pagedSlice.items.size, pendingFocusIndex) {
+        if (pendingFocusIndex in cellFocusRequesters.indices) {
+            val target = pendingFocusIndex
+            pendingFocusIndex = -1
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { cellFocusRequesters[target].requestFocus() }
+        }
+    }
 
     LaunchedEffect(mediaType) {
         verticalScrollState.scrollTo(0)
@@ -203,16 +223,20 @@ fun HomeMoviesScreen(
     LaunchedEffect(detailCloseSignal) {
         if (detailCloseSignal <= 0) return@LaunchedEffect
         val targetId = transientDetailReturnItemId
+        val fromHero = detailReturnFromHero
         transientDetailReturnItemId = null
+        detailReturnFromHero = false
         withFrameNanos { }
         withFrameNanos { }
-        val targetIndex = targetId?.let { id -> pagedSlice.items.indexOfFirst { it.id == id } } ?: -1
-        val ok = when {
-            targetIndex in cellFocusRequesters.indices ->
+        val ok = if (fromHero) {
+            runCatching { heroDetailFocus.requestFocus() }.isSuccess
+        } else {
+            val targetIndex = targetId?.let { id -> pagedSlice.items.indexOfFirst { it.id == id } } ?: -1
+            if (targetIndex in cellFocusRequesters.indices) {
                 runCatching { cellFocusRequesters[targetIndex].requestFocus() }.isSuccess
-            activeHero != null && activeHero?.id == targetId ->
-                runCatching { heroDetailFocus.requestFocus() }.isSuccess
-            else -> false
+            } else {
+                false
+            }
         }
         if (!ok) {
             runCatching { heroPlayFocus.requestFocus() }
@@ -241,6 +265,11 @@ fun HomeMoviesScreen(
         }
     }
 
+    if (categoryItems.isEmpty() && isSyncing) {
+        LibrarySkeletonLoading(sectionTitle = sectionTitle)
+        return
+    }
+
     if (categoryItems.isEmpty()) {
         Box(
             modifier = Modifier
@@ -258,12 +287,9 @@ fun HomeMoviesScreen(
                     .padding(horizontal = 28.dp, vertical = 26.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                RwMetaBadge(
-                    text = if (isSyncing) "正在同步索引..." else "rw_catalog.json v1",
-                    tone = if (isSyncing) RwBadgeTone.ONLINE else RwBadgeTone.ACCENT,
-                )
+                RwMetaBadge(text = "rw_catalog.json v1", tone = RwBadgeTone.ACCENT)
                 Text(
-                    text = if (isSyncing) "正在加载影院片库..." else emptyTitle,
+                    text = emptyTitle,
                     color = RwTvColors.OnSurface,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -279,9 +305,9 @@ fun HomeMoviesScreen(
                     modifier = Modifier.focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    HeroActionButton(
+                    RwTvButton(
                         label = "前往设置",
-                        primary = true,
+                        style = RwTvButtonStyle.PRIMARY,
                         modifier = Modifier
                             .focusRequester(emptyBtnFocus)
                             .rwHorizontalBoundary(
@@ -291,9 +317,9 @@ fun HomeMoviesScreen(
                             ),
                         onClick = onGoSettings,
                     )
-                    HeroActionButton(
+                    RwTvButton(
                         label = "重新同步",
-                        primary = false,
+                        style = RwTvButtonStyle.SECONDARY,
                         modifier = Modifier.rwHorizontalBoundary(isFirst = false, isLast = true),
                         onClick = onRefresh,
                     )
@@ -326,10 +352,14 @@ fun HomeMoviesScreen(
                 .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 1. 顶部圆角 20.dp 桌面端同款右图左文融合 Hero 聚光灯
+            // 1. 顶部圆角 20.dp 桌面端同款右图左文融合 Hero 聚光灯（支持续播进度条与提示）
             activeHero?.let { hero ->
+                val heroResume = remember(hero.id, progressMap) {
+                    UserLibraryLogic.resolveResumeForItem(hero, progressMap)
+                }
                 DesktopStyleHeroBanner(
                     item = hero,
+                    resumeInfo = heroResume,
                     backdropUrl = catalog.resolveImageUrl(hero.backdrop ?: hero.poster),
                     imageLoader = imageLoader,
                     authToken = authToken,
@@ -338,7 +368,6 @@ fun HomeMoviesScreen(
                     detailFocus = heroDetailFocus,
                     downTarget = downFromHero,
                     onHeroFocused = {
-                        // 等 BringIntoView 完成后再强制平滑回顶 0px，确保 Hero 顶圆角/剧照/标题永远能完整滚回来
                         scope.launch {
                             withFrameNanos { }
                             if (verticalScrollState.value > 0) {
@@ -349,13 +378,14 @@ fun HomeMoviesScreen(
                     onExitLeft = { onExitLeft(heroPlayFocus) },
                     onPlay = { onQuickPlay(hero) },
                     onDetail = {
+                        detailReturnFromHero = true
                         transientDetailReturnItemId = hero.id
                         onOpenDetail(hero)
                     },
                 )
             }
 
-            // 2. 分类标题 + 数量胶囊 + 真实类型/地区筛选胶囊排（对齐桌面端）
+            // 2. 分类标题 + 数量胶囊 + 类型/地区筛选胶囊排
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -453,7 +483,6 @@ fun HomeMoviesScreen(
                         }
 
                         if (regionOptions.isNotEmpty()) {
-                            // 地区筛选与类型筛选统一使用同一个 RwTvChip 原语（去除套壳 segmented control 的异类样式）
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -510,98 +539,118 @@ fun HomeMoviesScreen(
                 }
             }
 
-            // 3. 单层纵向 5 列 2:3 竖版海报网格（无横向嵌套，确定性 (row, col) 焦点拓扑）
-            if (visibleItems.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp)
-                        .clip(RoundedCornerShape(RwTvRadii.LG.dp))
-                        .background(RwTvColors.SurfaceLow)
-                        .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(RwTvRadii.LG.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "当前筛选条件下没有匹配的影片",
-                        color = RwTvColors.OnSurfaceVariant,
-                        fontSize = 14.sp,
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    for (rowIdx in 0 until rowCount) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            for (colIdx in 0 until columns) {
-                                val itemIdx = rowIdx * columns + colIdx
-                                if (itemIdx < visibleItems.size) {
-                                    val item = visibleItems[itemIdx]
-                                    val cellReq = cellFocusRequesters[itemIdx]
-                                    val posterUrl = catalog.resolveImageUrl(item.poster)
+            // 3. 单层纵向 5 列 2:3 竖版海报网格（筛选切换带 180ms 淡入过渡，保持 FocusRequester 稳定）
+            val gridFadeAlpha = remember { Animatable(1f) }
+            LaunchedEffect(selectedGenre, selectedRegion, visibleItems.size) {
+                gridFadeAlpha.snapTo(0.84f)
+                gridFadeAlpha.animateTo(1f, tween(durationMillis = 180))
+            }
+            Box(modifier = Modifier.fillMaxWidth().alpha(gridFadeAlpha.value)) {
+                if (visibleItems.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp)
+                            .clip(RoundedCornerShape(RwTvRadii.LG.dp))
+                            .background(RwTvColors.SurfaceLow)
+                            .border(1.dp, RwTvColors.RimBorder, RoundedCornerShape(RwTvRadii.LG.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "当前筛选条件下没有匹配的影片",
+                            color = RwTvColors.OnSurfaceVariant,
+                            fontSize = 14.sp,
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        for (rowIdx in 0 until rowCount) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                for (colIdx in 0 until columns) {
+                                    val itemIdx = rowIdx * columns + colIdx
+                                    if (itemIdx < visibleItems.size) {
+                                        val item = visibleItems[itemIdx]
+                                        val cellReq = cellFocusRequesters[itemIdx]
+                                        val posterUrl = catalog.resolveImageUrl(item.poster)
+                                        val resume = remember(item.id, progressMap) {
+                                            UserLibraryLogic.resolveResumeForItem(item, progressMap)
+                                        }
+                                        val bottomLeftOverride = when {
+                                            !item.isMovie && resume?.episode != null && resume.episode.episodeNumber > 0 ->
+                                                "已看至第 ${resume.episode.episodeNumber} 集"
+                                            !item.isMovie -> item.episodeSummaryBadge
+                                            else -> null
+                                        }
 
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        DesktopPosterCard(
-                                            item = item,
-                                            posterUrl = posterUrl,
-                                            imageLoader = imageLoader,
-                                            authToken = authToken,
-                                            authOriginUrl = catalog.catalogUrl,
-                                            modifier = Modifier
-                                                .focusRequester(cellReq)
-                                                .onPreviewKeyEvent { ev ->
-                                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                                    val dir = when (ev.key) {
-                                                        Key.DirectionLeft -> GridDirection.LEFT
-                                                        Key.DirectionRight -> GridDirection.RIGHT
-                                                        Key.DirectionUp -> GridDirection.UP
-                                                        Key.DirectionDown -> GridDirection.DOWN
-                                                        else -> return@onPreviewKeyEvent false
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            DesktopPosterCard(
+                                                item = item,
+                                                posterUrl = posterUrl,
+                                                imageLoader = imageLoader,
+                                                authToken = authToken,
+                                                authOriginUrl = catalog.catalogUrl,
+                                                bottomLeftBadge = bottomLeftOverride,
+                                                progressRatio = resume?.takeIf { it.isResumable }?.progressRatio,
+                                                isCompleted = resume?.isCompleted == true,
+                                                modifier = Modifier
+                                                    .focusRequester(cellReq)
+                                                    .onPreviewKeyEvent { ev ->
+                                                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                                        val dir = when (ev.key) {
+                                                            Key.DirectionLeft -> GridDirection.LEFT
+                                                            Key.DirectionRight -> GridDirection.RIGHT
+                                                            Key.DirectionUp -> GridDirection.UP
+                                                            Key.DirectionDown -> GridDirection.DOWN
+                                                            else -> return@onPreviewKeyEvent false
+                                                        }
+                                                        when (val target = CatalogViewHelpers.resolveGridNavigation(
+                                                            currentIndex = itemIdx,
+                                                            itemCount = visibleItems.size,
+                                                            columns = columns,
+                                                            direction = dir,
+                                                            hasLoadMore = pagedSlice.hasMore,
+                                                        )) {
+                                                            is GridNavTarget.Cell -> {
+                                                                runCatching { cellFocusRequesters[target.index].requestFocus() }
+                                                                true
+                                                            }
+                                                            GridNavTarget.CategoryBar -> {
+                                                                runCatching { upFromGrid.requestFocus() }
+                                                                true
+                                                            }
+                                                            GridNavTarget.ExitSidebar -> {
+                                                                onExitLeft(cellReq)
+                                                                true
+                                                            }
+                                                            GridNavTarget.LoadMore -> {
+                                                                runCatching { loadMoreFocus.requestFocus() }
+                                                                true
+                                                            }
+                                                            GridNavTarget.Stay -> true
+                                                        }
                                                     }
-                                                    when (val target = CatalogViewHelpers.resolveGridNavigation(
-                                                        currentIndex = itemIdx,
-                                                        itemCount = visibleItems.size,
-                                                        columns = columns,
-                                                        direction = dir,
-                                                        hasLoadMore = pagedSlice.hasMore,
-                                                    )) {
-                                                        is GridNavTarget.Cell -> {
-                                                            runCatching { cellFocusRequesters[target.index].requestFocus() }
-                                                            true
+                                                    .onFocusChanged { fs ->
+                                                        if (fs.isFocused && rowIdx == 0) {
+                                                            candidateHero = item
                                                         }
-                                                        GridNavTarget.CategoryBar -> {
-                                                            runCatching { upFromGrid.requestFocus() }
-                                                            true
-                                                        }
-                                                        GridNavTarget.ExitSidebar -> {
-                                                            onExitLeft(cellReq)
-                                                            true
-                                                        }
-                                                        GridNavTarget.LoadMore -> {
-                                                            runCatching { loadMoreFocus.requestFocus() }
-                                                            true
-                                                        }
-                                                        GridNavTarget.Stay -> true
-                                                    }
-                                                }
-                                                .onFocusChanged { fs ->
-                                                    if (fs.isFocused && rowIdx == 0) {
-                                                        candidateHero = item
-                                                    }
+                                                    },
+                                                onClick = {
+                                                    detailReturnFromHero = false
+                                                    transientDetailReturnItemId = item.id
+                                                    onOpenDetail(item)
                                                 },
-                                            onClick = {
-                                                transientDetailReturnItemId = item.id
-                                                onOpenDetail(item)
-                                            },
-                                        )
+                                            )
+                                        }
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -644,14 +693,8 @@ fun HomeMoviesScreen(
                             },
                         onClick = {
                             val previousCount = visibleItems.size
+                            pendingFocusIndex = previousCount
                             loadedLimit += CatalogViewHelpers.POSTER_GRID_PAGE_SIZE
-                            scope.launch {
-                                withFrameNanos { }
-                                withFrameNanos { }
-                                cellFocusRequesters.getOrNull(previousCount)?.let { req ->
-                                    runCatching { req.requestFocus() }
-                                }
-                            }
                         },
                     )
                 }
@@ -660,10 +703,47 @@ fun HomeMoviesScreen(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun LibrarySkeletonLoading(sectionTitle: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(RwTvColors.Background)
+            .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        RwShimmerBox(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .clip(RoundedCornerShape(RwTvRadii.HERO.dp)),
+        )
+        Text(
+            text = "$sectionTitle · 正在同步片库...",
+            color = RwTvColors.OnSurfaceVariant,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            repeat(CatalogViewHelpers.POSTER_GRID_COLUMNS) {
+                RwShimmerBox(
+                    modifier = Modifier
+                        .weight(1f)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(RwTvRadii.LG.dp)),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun DesktopStyleHeroBanner(
     item: CatalogItem,
+    resumeInfo: CatalogResumeInfo?,
     backdropUrl: String?,
     imageLoader: ImageLoader,
     authToken: String?,
@@ -677,10 +757,11 @@ private fun DesktopStyleHeroBanner(
     onDetail: () -> Unit,
 ) {
     val shape = RoundedCornerShape(RwTvRadii.HERO.dp)
+    val hasResume = resumeInfo != null && resumeInfo.isResumable
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(210.dp)
+            .height(214.dp)
             .clip(shape)
             .background(RwTvColors.CinemaStageBg)
             .border(1.dp, RwTvColors.RimBorder, shape),
@@ -736,20 +817,27 @@ private fun DesktopStyleHeroBanner(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .fillMaxWidth(0.58f)
-                .padding(start = 26.dp, bottom = 20.dp, top = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
+                .fillMaxWidth(0.60f)
+                .padding(start = 26.dp, bottom = 18.dp, top = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val statusLabel = when {
+                    hasResume && resumeInfo.episode != null && resumeInfo.episode.episodeNumber > 0 ->
+                        "继续观看 第 ${resumeInfo.episode.episodeNumber} 集 · 剩余 ${resumeInfo.remainingMinutes} 分钟"
+                    hasResume ->
+                        "继续观看 · 剩余 ${resumeInfo.remainingMinutes} 分钟"
                     item.pool == "permanent" -> "永久珍藏"
                     item.seriesStatusLabel != null -> item.seriesStatusLabel!!
                     else -> "最新入库"
                 }
-                RwMetaBadge(text = statusLabel, tone = RwBadgeTone.HERO)
+                RwMetaBadge(
+                    text = statusLabel,
+                    tone = if (hasResume) RwBadgeTone.ACCENT else RwBadgeTone.HERO,
+                )
                 item.year?.let { RwMetaBadge(text = it.toString(), tone = RwBadgeTone.HERO) }
                 CatalogViewHelpers.formatRating(item.rating)?.let {
                     RwMetaBadge(text = it, tone = RwBadgeTone.HERO)
@@ -762,7 +850,7 @@ private fun DesktopStyleHeroBanner(
             Text(
                 text = item.title,
                 color = Color.White,
-                fontSize = 28.sp,
+                fontSize = 27.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -779,16 +867,39 @@ private fun DesktopStyleHeroBanner(
                 )
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            if (hasResume) {
+                Canvas(
+                    modifier = Modifier
+                        .width(240.dp)
+                        .height(4.dp),
+                ) {
+                    val y = size.height / 2f
+                    val h = 3.dp.toPx()
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.20f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = h,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = RwTvColors.Primary,
+                        start = Offset(0f, y),
+                        end = Offset(size.width * resumeInfo.progressRatio, y),
+                        strokeWidth = h,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                HeroActionButton(
-                    label = "立即播放",
-                    primary = true,
+                RwTvButton(
+                    label = if (hasResume) "继续播放" else "立即播放",
+                    style = RwTvButtonStyle.PRIMARY,
                     modifier = Modifier
                         .focusRequester(playFocus)
                         .onFocusChanged { if (it.isFocused) onHeroFocused() }
@@ -796,9 +907,9 @@ private fun DesktopStyleHeroBanner(
                         .rwHorizontalBoundary(isFirst = true, isLast = false, onExitLeft = onExitLeft),
                     onClick = onPlay,
                 )
-                HeroActionButton(
+                RwTvButton(
                     label = "影片详情",
-                    primary = false,
+                    style = RwTvButtonStyle.SECONDARY,
                     modifier = Modifier
                         .focusRequester(detailFocus)
                         .onFocusChanged { if (it.isFocused) onHeroFocused() }
@@ -811,32 +922,28 @@ private fun DesktopStyleHeroBanner(
     }
 }
 
+/**
+ * 全站通用 2:3 竖版海报卡（影视墙 / 搜索页 / 收藏页共用）。
+ */
 @Composable
-private fun HeroActionButton(
-    label: String,
-    primary: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    RwTvButton(
-        label = label,
-        onClick = onClick,
-        modifier = modifier,
-        style = if (primary) RwTvButtonStyle.PRIMARY else RwTvButtonStyle.SECONDARY,
-    )
-}
-
-@Composable
-private fun DesktopPosterCard(
+fun DesktopPosterCard(
     item: CatalogItem,
     posterUrl: String?,
     imageLoader: ImageLoader,
     authToken: String?,
     authOriginUrl: String?,
     modifier: Modifier = Modifier,
+    bottomLeftBadge: String? = if (!item.isMovie) item.episodeSummaryBadge else null,
+    progressRatio: Float? = null,
+    isCompleted: Boolean = false,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val titleColor by animateColorAsState(
+        targetValue = if (focused) Color.White else RwTvColors.OnSurface,
+        animationSpec = tween(durationMillis = 130),
+        label = "posterTitleColor",
+    )
     val topRightBadge = CatalogViewHelpers.pickPosterTopRightBadge(item)
     val subtitle = CatalogViewHelpers.formatPosterSubtitle(item)
     val topLeftTone = when (item.seriesStatus) {
@@ -893,14 +1000,40 @@ private fun DesktopPosterCard(
                     )
                 }
 
-                if (!item.isMovie) {
-                    item.episodeSummaryBadge?.let { epBadge ->
-                        RwMetaBadge(
-                            text = epBadge,
-                            tone = RwBadgeTone.NEUTRAL,
+                if (!bottomLeftBadge.isNullOrBlank()) {
+                    RwMetaBadge(
+                        text = bottomLeftBadge,
+                        tone = RwBadgeTone.NEUTRAL,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(7.dp),
+                    )
+                }
+
+                if (isCompleted) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(RwTvColors.StatusOnline),
+                    )
+                }
+
+                if (progressRatio != null && progressRatio > 0f && !isCompleted) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(7.dp),
+                                .fillMaxWidth(progressRatio.coerceIn(0.03f, 1f))
+                                .fillMaxHeight()
+                                .background(RwTvColors.Primary),
                         )
                     }
                 }
@@ -915,7 +1048,7 @@ private fun DesktopPosterCard(
         ) {
             Text(
                 text = item.title,
-                color = if (focused) Color.White else RwTvColors.OnSurface,
+                color = titleColor,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,

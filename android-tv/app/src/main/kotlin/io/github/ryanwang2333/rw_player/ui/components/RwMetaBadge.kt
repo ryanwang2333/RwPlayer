@@ -57,9 +57,9 @@ fun RwMetaBadge(
             border = RwTvColors.HeroPillBorder
         }
         RwBadgeTone.ACCENT -> {
-            bg = RwTvColors.Primary.copy(alpha = 0.16f)
+            bg = Color(0xD9162038)
             fg = RwTvColors.Primary
-            border = RwTvColors.Primary.copy(alpha = 0.34f)
+            border = RwTvColors.Primary.copy(alpha = 0.48f)
         }
         RwBadgeTone.QUALITY -> {
             bg = RwTvColors.PosterBadgeBg
@@ -67,9 +67,9 @@ fun RwMetaBadge(
             border = RwTvColors.RimBorderStrong
         }
         RwBadgeTone.ONLINE -> {
-            bg = RwTvColors.StatusOnline.copy(alpha = 0.16f)
+            bg = Color(0xD910261E)
             fg = RwTvColors.StatusOnlineLight
-            border = RwTvColors.StatusOnline.copy(alpha = 0.38f)
+            border = RwTvColors.StatusOnline.copy(alpha = 0.50f)
         }
         RwBadgeTone.RATING -> {
             bg = RwTvColors.PosterBadgeBg

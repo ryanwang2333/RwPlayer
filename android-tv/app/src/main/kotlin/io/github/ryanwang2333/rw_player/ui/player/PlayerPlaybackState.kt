@@ -14,26 +14,37 @@ enum class PlaybackUiPhase {
 
 enum class PlayerDrawerKind {
     NONE,
+    EPISODES,
     AUDIO,
     SUBTITLE,
     SPEED,
+    ASPECT,
 }
 
 /**
  * 底部操作排来源按钮标识（Step 3 收尾精修）：
- * - 打开音轨/字幕/倍速抽屉时记录来源按钮，关闭抽屉回到控制层时精准归还焦点；
+ * - 打开音轨/字幕/倍速/选集/画面抽屉时记录来源按钮，关闭抽屉回到控制层时精准归还焦点；
  * - 原地点击「统计」等开关按钮时严禁重置焦点。
  */
 enum class ControlButtonId {
     PLAY_PAUSE,
     PREV,
     NEXT,
+    EPISODES,
     AUDIO,
     SUBTITLE,
     SPEED,
+    ASPECT,
     STATS,
     EXTERNAL,
 }
+
+data class PlayerEpisodeSlot(
+    val index: Int,
+    val label: String,
+    val subLabel: String = "",
+    val isCurrent: Boolean = false,
+)
 
 data class TrackOption(
     val id: String,
@@ -87,6 +98,10 @@ data class PlayerOverlayState(
     val trackSupportSummary: String = "",
     val audioTracks: List<TrackOption> = emptyList(),
     val subtitleTracks: List<TrackOption> = emptyList(),
+    val episodes: List<PlayerEpisodeSlot> = emptyList(),
+    val aspectRatioMode: String = "fit",
+    val autoPlayCountdownSec: Int? = null,
+    val proxyTelemetrySummary: String = "",
     val hasPrevEpisode: Boolean = false,
     val hasNextEpisode: Boolean = false,
     val hudVisible: Boolean = true,

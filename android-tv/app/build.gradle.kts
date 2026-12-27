@@ -58,8 +58,8 @@ android {
         applicationId = "io.github.ryanwang2333.rw_player"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.2.0-native-step1"
+        versionCode = 2
+        versionName = "0.3.0-tv"
 
         ndk {
             // 严格仅保留双 ABI，严禁混入 x86 / x86_64
@@ -159,6 +159,9 @@ dependencies {
 
     // Coil 图片加载（TV 内存分档硬控，复用 OkHttpClient）
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // 纯 Java QR 码生成（用于局域网扫码配对与离线配置导出，零 native .so）
+    implementation("com.google.zxing:core:3.5.3")
 
     // Media3 + Jellyfin FFmpeg 软解扩展 + libass 特效字幕
     val media3Version = "1.11.2"

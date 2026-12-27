@@ -73,7 +73,7 @@ object AudioBridge {
         val timestampMs: Long = System.currentTimeMillis(),
     )
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     private val _state = MutableStateFlow(AudioStateSnapshot())
     val state: StateFlow<AudioStateSnapshot> = _state.asStateFlow()
@@ -91,6 +91,17 @@ object AudioBridge {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private val pendingActions = mutableListOf<(MediaController) -> Unit>()
+
+    private val controllerListener = object : MediaController.Listener {
+        override fun onDisconnected(controller: MediaController) {
+            mainHandler.post {
+                stopProgressTicker()
+                this@AudioBridge.controller = null
+                controllerFuture = null
+                _state.update { it.copy(isPlaying = false, isBuffering = false, state = "idle") }
+            }
+        }
+    }
 
     @Volatile
     private var lastCodec: String = ""
@@ -155,7 +166,9 @@ object AudioBridge {
         }
         runCatching {
             val token = SessionToken(ctx, ComponentName(ctx, RwAudioService::class.java))
-            val future = MediaController.Builder(ctx, token).buildAsync()
+            val future = MediaController.Builder(ctx, token)
+                .setListener(controllerListener)
+                .buildAsync()
             controllerFuture = future
             future.addListener(
                 {
@@ -378,6 +391,15 @@ object AudioBridge {
         lastBitrate = 0
         lastChannelCount = 0
         lastPcmEncoding = FormatBitDepth.UNKNOWN
+        _state.update {
+            it.copy(
+                codec = "",
+                sampleRate = 0,
+                bitrate = 0,
+                channelCount = 0,
+                bitDepth = 0,
+            )
+        }
     }
 
     internal fun onAudioFormatChanged(
@@ -426,6 +448,7 @@ object AudioBridge {
             repeatMode = repeatMode,
             shuffleMode = shuffleMode,
             volume = volume,
+            clearError = (playbackState == Player.STATE_READY || isPlaying),
         )
         _state.value = snap
         _events.tryEmit(AudioEvent(type = "state", snapshot = snap))
@@ -469,9 +492,18 @@ object AudioBridge {
         val duration = if (ctrl.duration == C.TIME_UNSET) 0L else ctrl.duration.coerceAtLeast(0L)
         val pos = ctrl.currentPosition.coerceAtLeast(0L)
         val buf = ctrl.bufferedPosition.coerceAtLeast(0L)
+        val pbState = ctrl.playbackState
+        val stateName = when (pbState) {
+            Player.STATE_BUFFERING -> "buffering"
+            Player.STATE_READY -> "ready"
+            Player.STATE_ENDED -> "ended"
+            else -> "idle"
+        }
         _state.update {
             it.copy(
+                state = stateName,
                 isPlaying = ctrl.isPlaying,
+                isBuffering = pbState == Player.STATE_BUFFERING,
                 currentIndex = ctrl.currentMediaItemIndex,
                 positionMs = pos,
                 durationMs = duration,
@@ -500,7 +532,7 @@ object AudioBridge {
         )
     }
 
-    private fun buildSnapshot(
+    internal fun buildSnapshot(
         playbackState: Int,
         isPlaying: Boolean,
         currentIndex: Int,
@@ -510,6 +542,7 @@ object AudioBridge {
         repeatMode: Int,
         shuffleMode: Boolean,
         volume: Double,
+        clearError: Boolean = false,
     ): AudioStateSnapshot {
         val stateName = when (playbackState) {
             Player.STATE_BUFFERING -> "buffering"
@@ -539,8 +572,8 @@ object AudioBridge {
             bitrate = lastBitrate,
             channelCount = lastChannelCount,
             bitDepth = FormatBitDepth.fromPcmEncoding(lastPcmEncoding),
-            lastErrorCode = _state.value.lastErrorCode,
-            lastErrorMessage = _state.value.lastErrorMessage,
+            lastErrorCode = if (clearError) null else _state.value.lastErrorCode,
+            lastErrorMessage = if (clearError) null else _state.value.lastErrorMessage,
         )
     }
 }

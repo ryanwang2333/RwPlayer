@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Log
 import io.github.ryanwang2333.rw_player.R
 
 /**
@@ -23,12 +24,12 @@ import io.github.ryanwang2333.rw_player.R
  */
 class ProxyKeepAliveService : Service() {
     companion object {
+        private const val TAG = "ProxyKeepAliveService"
         private const val CHANNEL_ID = "rwplayer_proxy_keep_alive"
         private const val NOTIFICATION_ID = 0x525701
         private const val IDLE_TIMEOUT_MS = 5 * 60 * 1000L
 
         const val ACTION_START = "io.github.ryanwang2333.rw_player.proxy.START"
-        const val ACTION_STOP = "io.github.ryanwang2333.rw_player.proxy.STOP"
         const val EXTRA_MEMORY_TIER = "memoryTier"
         const val EXTRA_MANAGE_NATIVE_PROXY = "manageNativeProxy"
 
@@ -53,17 +54,16 @@ class ProxyKeepAliveService : Service() {
                 } else {
                     context.startService(intent)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to start ProxyKeepAliveService: ${e.message}", e)
             }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, ProxyKeepAliveService::class.java).apply {
-                action = ACTION_STOP
-            }
             try {
-                context.stopService(intent)
-            } catch (_: Exception) {
+                context.stopService(Intent(context, ProxyKeepAliveService::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to stop ProxyKeepAliveService: ${e.message}", e)
             }
         }
 
@@ -96,17 +96,6 @@ class ProxyKeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            if (managingNativeProxy) {
-                CoreProxyNative.stop()
-                managingNativeProxy = false
-            }
-            releaseLocks()
-            stopForegroundCompat()
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         val manageProxy = intent?.getBooleanExtra(EXTRA_MANAGE_NATIVE_PROXY, false) == true
         if (manageProxy) {
             managingNativeProxy = true
@@ -172,7 +161,8 @@ class ProxyKeepAliveService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "enterForeground failed: ${e.message}", e)
         }
     }
 
@@ -205,18 +195,22 @@ class ProxyKeepAliveService : Service() {
     private fun resetIdleTimer() {
         mainHandler.removeCallbacks(idleStopRunnable)
         mainHandler.postDelayed(idleStopRunnable, IDLE_TIMEOUT_MS)
+        runCatching { wakeLock?.acquire(IDLE_TIMEOUT_MS) }
+            .onFailure { Log.w(TAG, "Failed to renew wakeLock: ${it.message}") }
     }
 
     private fun releaseLocks() {
         try {
             wakeLock?.let { if (it.isHeld) it.release() }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "enterForeground failed: ${e.message}", e)
         }
         wakeLock = null
 
         try {
             wifiLock?.let { if (it.isHeld) it.release() }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "enterForeground failed: ${e.message}", e)
         }
         wifiLock = null
     }
@@ -229,7 +223,8 @@ class ProxyKeepAliveService : Service() {
             } else {
                 stopForeground(true)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "enterForeground failed: ${e.message}", e)
         }
     }
 

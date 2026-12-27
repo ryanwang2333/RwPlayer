@@ -1,117 +1,109 @@
 # RW Player — 开发交接手册 (HANDOFF)
 
 > 架构规范与协议红线见 [PLAN.md](./PLAN.md) · 公开介绍与构建步骤见 [README.md](./README.md)。  
-> 本文档面向接手开发的工程师或 AI Agent，聚焦**当前代码状态、文件定位、构建验证方式与待办清单**。历史提交细节请直接查阅 `git log`。
+> 本文档面向接手开发的工程师或 AI Agent，聚焦**当前代码状态、文件定位、构建验证方式、实测记录与硬性红线**。历史提交细节请直接查阅 `git log`。
 
 ---
 
 ## 1. 当前状态总览
 
-- **当前版本**：`0.1.0+1`（分支 `main`）
-- **已完成阶段**：Phase 0（`core-proxy`）、Phase 1（Windows 底座）、Phase 1.5（UI 重构与零拷贝播控）、Phase 1.6（只读海报墙与自动发现）、Phase 1.7（无损音乐库、本地缓存、贴底播控、收藏海报墙化、多季连载与已知问题修复）。
-- **测试规模**：
-  - `core-proxy`：9 个 Rust 单元测试（`chunk_pool` / `connector` / `scheduler` / `tail_split` / `server`）。
-  - `app`：14 个 Dart/Flutter 测试文件（含 `settings_lightweight_test.dart`）。
-- **工作区改动**：已完成设置页轻量化收口与播放偏好扩展（`hwdecMode` / `preferredAudioLang` / `subtitleScale` 持久化、缓存体积统计与「仅清空缓存」）、MIT 许可证、`app/README.md` 与正式包标识替换。
+- **当前活动分支**：`feat/android-tv-native`（桌面端 `app/` 保持 100% 纯净未修改，基线 `main` / `7980323`）
+- **最新基线提交 + 工作区变更**：基线提交 `e687815`（Step 3.3.4），叠加当前工作区未提交的 **Step 4（`v0.3.0-tv` / `versionCode = 2`）全面收尾与桌面端能力对齐变更**（待用户确认后统一提交）
+- **已完成里程碑（纯原生 Android TV，Jetpack Compose for TV）**：
+  - **Step 1 / 1.1**：独立 Gradle + Compose for TV 工程、`core-proxy` Android JNI 桥与双 ABI 16 KB `.so`、纯 Kotlin `StateFlow`/`SharedFlow` 音视频桥（零 `io.flutter`）、R8 保活规则、`DoubleBackExitTracker` 退出胶囊。
+  - **Step 2 / 2.1 / 2.2**：全局行级拓扑焦点框架 `RwTvFocusKit`、原生数据层（Keystore AES-256-GCM 设置库、`OpenListClient`、`CatalogRepository`、`ProxySessionCoordinator`）、影院级 Compose 播放器与 `RwTvTextField`（行内纯展示 + 独立弹窗原生 `EditText`）。
+  - **Step 3 / 3.3.x**：1:1 复刻 Windows 桌面端 Cinema Dark（`#11131B` + `#B4C5FF`）固定展开侧边栏、5 列海报墙、Hero 横幅、类型/地区筛选、二级详请页与全局一致的 `PlaybackIconPillButton` 焦点设计语言。
+  - **Step 4（`v0.3.0-tv` 全面收尾与 Windows 端对等补全）**：
+    - **全套基础设施修复与增强**：`network_security_config.xml` 放行局域网明文 HTTP、`themes.xml` 改为 `#FF11131B` 消除冷启动白屏闪烁、`CoreProxyNative` 并发锁、`ProxyKeepAliveService` 空闲计时器 WakeLock 续期与空闲停服、`RwImageLoader` 跨源 301/302 敏感头净化拦截器、VSync 驱动 `RwShimmerBox`、`TvCapabilityProbe` 去弃用与 `AfrController` `1x..5x` 刷新率整数倍评分、`AudioBridge` 断连自愈与 JVM 单测兼容惰性 Handler、`TvSelfUpdater` GitHub Releases 自更新检查与完整性校验、`OpenListClient` 远端目录搜索自动登录/401 重试、`CatalogRepository` 本地目录缓存 + ETag 304 增量校验 + 音乐分层目录/封面/.lrc 解析。
+    - **Windows 端数据与配对能力 1:1 补齐**：`UserLibraryRepository`（Keystore AES-256-GCM 加密库：观看进度/92%已看完/续播优先、收藏、喜欢音乐、播放模式、剧集字幕偏好）、`ConfigTransferCodec`（完全兼容桌面端 `rwplayer://import?v=2&d=...`，纯 Kotlin Base64Url 兼容 `minSdk = 24`）、`LanPairingServer` + `QrCodeImage`（局域网手机扫码配对，6 位 PIN + 3 分钟 TTL + `zxing:core` 零 `.so` 矢量二维码）、`SubtitleMatcher` & `LrcParser`。
+    - **全页面对等重构**：新增 `SearchScreen`（全局搜索 + 远端网盘搜索）、`FavoritesScreen`、`HistoryScreen`、`FileBrowserScreen`；增强 `HomeMoviesScreen`（续播 Hero + 进度条 + 已看绿点 + 骨架屏）、`MediaDetailScreen`（续播按钮 + 收藏/定位目录 + 正/倒序 + `tmdbSeasonCounts` + 分集进度）、`MusicScreen`（网盘目录/我喜欢的音乐双页签 + 封面图 + 可聚焦进度条 + 播放模式切换 + LRC 歌词面板 + VSync 均衡器 + 侧栏迷你播放胶囊）；重做 4 分组 `SettingsScreen`（含折叠高级连接、扫码配对、离线导入导出、缓存统计/清理、自更新）与实时遥测 `DiagnosticsScreen`。
+    - **播放器收尾与视觉细节打磨**：新增 `选集` / `画面比例` 焦点围栏抽屉、5 秒播完自动连播倒计时、`SubtitleMatcher` 自动选轨与目录记忆、`subtitleScale` 字幕缩放、实时代理遥测统计卡、`ActivityResultLauncher` 外部播放回传、低内存字体上限 16 MB；修复 `RwMetaBadge` 聚焦深底高对比、侧栏抽屉遮罩防透字、详情/设置/诊断首焦置顶。
+- **最新已验货 Release APK**：
+  - `c:\Users\Willard\Desktop\RwPlayer\android-tv\app\build\outputs\apk\release\app-release.apk`（`17,820,625` 字节，约 `16.99 MB`，`versionCode = 2`，`versionName = "0.3.0-tv"`）
+  - 签名：`CN=RwPlayer, OU=TV, O=RwPlayer, L=Local, ST=Local, C=CN`（SHA-256 `70c7752a32673fdabbadaefcc179d453290f75c8eb284da8f8cd57b8393fc8e6`）
+  - 二进制：`arm64-v8a` 与 `armeabi-v7a` 各 6 个未压缩 `.so`（零 `x86`/`x86_64`/`libmpv`），`zipalign -c -P 16 -v 4` 退出码 `0`，`apksigner verify` 通过
+- **当前验证基线**：
+  - `android-tv`：`testDebugUnitTest` `36/36 passed`（含 `Step4ClosingUnitTest` 10 项，0 failures/errors/skipped）、`lintDebug` `0 error`、`assembleRelease` `BUILD SUCCESSFUL`（Kotlin 零报错零警告）
+  - 边界检查：`git diff --stat -- app/` 为空；`android-tv/` Kotlin 源码 `io.flutter` 命中数为 `0`
+  - **MuMu 模拟器实测（`127.0.0.1:16416`）**：完成全部核心页面（电影墙/搜索/剧集/动漫/音乐/收藏/历史/文件目录/设置扫码与高级面板/诊断）与真实视频（1080P H.264、4.90–8.42 MB/s 代理分片流、硬件解码、0 丢帧、HUD 统计、倍速抽屉）、无损 FLAC 音乐播放验收，全程 **0 崩溃 / 0 ANR**。
+- **工作区未跟踪文件**：除本轮新增 Kotlin 源码与单测外，根目录仅保留原有 `RwPlayer Android TV 移植调研.md`（严禁暂存/提交/删除）。
 
 ---
 
 ## 2. 核心模块与文件速查
 
+### Android TV 纯原生工程（`android-tv/`）
+| 领域 | 路径 | 职责 |
+| --- | --- | --- |
+| 构建与签名 | `settings.gradle.kts`、`build.gradle.kts`、`gradle.properties`、`app/build.gradle.kts` | `versionCode = 2` / `versionName = "0.3.0-tv"`；Gradle 9.5.0 / AGP 9.3.1 / Kotlin / Compose BOM / `tv-material` / `tv-foundation` / Media3 / Jellyfin FFmpeg / `ass-media:0.5.1` / OkHttp / `com.google.zxing:core:3.5.3`（纯 Java）；读取 `key.properties` 正式签名 |
+| 清单与混淆 | `app/src/main/AndroidManifest.xml`、`app/proguard-rules.pro`、`app/src/main/res/xml/network_security_config.xml`、`app/src/main/res/values/themes.xml` | `LEANBACK_LAUNCHER`、`mediaPlayback` 前台服务、放行局域网明文 HTTP、`#FF11131B` 启动主题、R8 全量保活规则 |
+| 主入口与导航 | `app/src/main/kotlin/.../MainActivity.kt`、`.../ui/navigation/RwTvSidebar.kt` | 全站状态编排、离线缓存秒开与 30 分钟后台同步、`UserLibraryRepository` 进度回写、`ActivityResultContracts` 外部播放、10 项全功能侧边栏 + 在线指示灯 + 后台音乐胶囊 |
+| 全局焦点与视觉基元 | `.../ui/focus/RwTvFocusKit.kt`、`.../ui/components/{RwTvControls,RwMetaBadge,RwTvDesignSystem,QrCodeImage}.kt`、`.../ui/image/RwImageLoader.kt` | `TvRowTopology`、左右边界出口、`RwTvTextField`（原生 `EditText` 弹窗）、深底高对比 `RwMetaBadge`、矢量二维码、Coil 302 跨源净头拦截器与 Shimmer 骨架屏 |
+| 页面模块 | `.../ui/{home/HomeMoviesScreen,detail/MediaDetailScreen,search/SearchScreen,favorites/FavoritesScreen,history/HistoryScreen,files/FileBrowserScreen,music/MusicScreen,settings/SettingsScreen,settings/DiagnosticsScreen}.kt` | 全面对齐 Windows 桌面端布局与交互：搜索、影视墙、二级详情、音乐、收藏、历史、文件浏览、4 分组设置（扫码配对/导入导出/缓存清理/更新检测）与实时遥测系统诊断 |
+| 现代播放器 | `.../ui/player/{PlayerPlaybackState,PlaybackIcons,PlaybackControls,PlaybackSeekBar,PlaybackDialogs,PlaybackOverlay}.kt`、`.../player/{PlayerActivity,SubtitleAssController,AfrController,PlayerBridge}.kt` | 状态机、VSync 缓冲、5 类焦点围栏抽屉（选集/音轨/字幕/倍速/画面比例）、5 秒自动连播倒计时、ASS `OVERLAY_CANVAS` 渲染与熔断、AFR 整数倍评分、`SubtitleMatcher` 自动挂轨 |
+| 后台音乐 | `.../audio/RwAudioService.kt`、`AudioBridge.kt` | `MediaSessionService`（`mediaPlayback`、FFmpeg `EXTENSION_RENDERER_MODE_ON`、断连重连自愈）与响应式桥接 |
+| 代理 JNI 与保活 | `.../proxy/CoreProxyNative.kt`、`ProxyKeepAliveService.kt` | 封装 `libcore_proxy.so`、`stateLock` 并发防护、实时遥测 JSON、WakeLock 续期与空闲停服 |
+| 数据层（对齐桌面端） | `.../data/{SettingsRepository,UserLibraryRepository,OpenListClient,CatalogRepository,CatalogViewHelpers,ProxySessionCoordinator,ConfigTransferCodec,LanPairingServer,SubtitleMatcher,LrcParser}.kt` | Keystore AES-256-GCM 双加密库、OpenList/WebDAV、本地磁盘目录缓存 + ETag 304、Windows `v=2` 加密传输编解码、局域网 HTTP 配对服务、字幕打分与 LRC 解析 |
+| 设备/外播/自更新 | `.../device/TvCapabilityProbe.kt`、`.../external/ExternalPlayerLauncher.kt`、`.../update/TvSelfUpdater.kt` | RAM/HDR/DV/音频直通探测、外部播放器识别与拉起（严禁 `FLAG_ACTIVITY_NEW_TASK`）、GitHub Releases 检查与流式进度自更新 |
+| 纯 JVM 单测 | `app/src/test/java/.../{Step1UnitTest,Step2DataTest,Step21UnitTest,Step23UnitTest,Step3UnitTest,Step33UnitTest,Step4ClosingUnitTest}.kt` | 共 7 个测试集 36 项单测 |
+
 ### Rust 本地分片代理（`core-proxy/src/`）
 | 模块 | 路径 | 职责 |
 | --- | --- | --- |
-| FFI 与引擎入口 | `lib.rs` | `ProxyEngine` 生命周期与 5 个 C-ABI 导出函数 |
-| 配置模型 | `config.rs` | `ProxyConfig`、`MediaSourceSpec`、`RegisterMediaRequest` |
-| DNS 与代理分流 | `fetcher/connector.rs` | `Ipv4FirstResolver`、`should_bypass_system_proxy`、请求头净化 |
-| 分片调度 | `fetcher/scheduler.rs` | 有界分片拉取与并发预读 |
-| EOF 尾片分离 | `fetcher/tail_split.rs` | 主尾分段计算与拼接（默认 `64 KB` 保护窗） |
-| 缓存层 | `cache/chunk_pool.rs` / `cache/url_cache.rs` | 稀疏 LRU 分片池（首尾 Pin）与 302 直链 TTL 续期 |
-| OpenList 解析 | `openlist.rs` | `/api/fs/get` 与 WebDAV 302 解析（含 `otp_code`） |
-| 本地 HTTP 服务 | `server.rs` | `/stream/:token/...`、`/diagnostics/:token`、`/admin/:token/register` |
-| 遥测 | `telemetry.rs` | `DiagnosticsSnapshot` 实时统计 |
-| CLI 调试 | `main.rs` | 独立运行 `core-proxy-cli` |
+| FFI 与共享逻辑 | `lib.rs` | `ProxyEngine`、共享 `proxy_*` JSON 接口、5 个桌面端 C-ABI 导出函数 |
+| Android JNI 桥 | `android_jni.rs` | `#[cfg(target_os = "android")]` 隔离，导出 9 个 `CoreProxyNative` JNI 函数 |
+| 核心流媒体链路 | `config.rs`、`openlist.rs`、`server.rs`、`telemetry.rs`、`cache/`、`fetcher/` | 16 MB 有界分片、64 KB EOF 主尾分离、302 净化、IPv4 优先、稀疏 LRU 池、本地 `127.0.0.1` Range 服务 |
 
-### Flutter 跨端应用（`app/lib/`）
-| 领域 | 路径 | 职责 |
-| --- | --- | --- |
-| 应用入口 | `main.dart` | 初始化无边框窗口、启动 `ProxyBridge`、注入双主题 |
-| 代理 FFI 桥接 | `core/proxy_bridge.dart` | 加载动态库并封装 `rw_proxy_*` 调用 |
-| OpenList 与本地状态 | `core/openlist_api.dart` | OpenList 客户端、`LocalAppState`、`LocalVaultStore` |
-| 加密迁移与配对 | `core/crypto_store.dart` / `core/lan_pairing.dart` | `rwplayer://import?v=2` 离线加密包、TV 3 分钟 PIN 配对 |
-| 海报墙索引 | `core/catalog_service.dart` / `models/catalog_models.dart` | `rw_catalog.json` v1 解析、三步自动发现、ETag 304 同步 |
-| 音乐与缓存 | `core/music_library_service.dart`、`core/audio_tag_reader.dart`、`core/music_tag_cache.dart`、`core/music_audio_cache.dart` | `/音乐` 按需浏览、前 1 MiB 标签/封面读取、元数据缓存与 1 GB LRU 离线音频缓存 |
-| 播放引擎与字幕 | `player/mpv_kit_backend.dart`、`player/audio_player_controller.dart`、`player/subtitle_matcher.dart`、`player/diagnostics_overlay.dart` | `mpv_kit_video` 零拷贝后端、音频引擎、字幕匹配、诊断浮层 |
-| 统一模型 | `models/source_config.dart`、`models/player_episode_item.dart`、`models/music_models.dart`、`models/lrc_parser.dart` | 连接配置、跨页统一剧集条目（含重复集号保留）、音乐与 LRC 解析 |
-| 视觉真源 | `ui/theme/rw_theme_tokens.dart`、`ui/theme/rw_glass.dart` | 日/夜双主题色板、圆角、字体栈、磨砂玻璃容器 |
-| 桌面端外壳与视图 | `ui/desktop/desktop_shell.dart` 及同级页面 | 侧边栏骨架、7 核心视图、视频播放页、贴底音乐栏与滑入详情页、海报/缩略图缓存 |
-| 多端预留 | `ui/tv/`、`ui/mobile/` | 待 Phase 2 / Phase 3 实现 |
+### Windows 桌面端（`app/`）
+- 本分支未做任何修改（`git diff --stat -- app/` 始终为空），仅作为只读协议与功能真源参考。
 
 ---
 
-## 3. 开发环境与验证命令
+## 3. 本机工具链、代理环境与构建验证命令
 
-### 工具链参考
-- Rust (`rustc` / `cargo`) Stable
-- Flutter 3.50+ / Dart 3.10+
-- Windows：Visual Studio 2022 Build Tools + Windows SDK（编译 `core-proxy` 前需加载 `vcvars64.bat`）
-- 注意保持工作区路径为纯 ASCII（避免 Flutter `gen_snapshot` 在部分非 ASCII 路径下异常）。
+### 工具链
+- JDK 21：`C:\Program Files\Microsoft\jdk-21.0.9.10-hotspot`
+- Android SDK：`C:\Users\Willard\AppData\Local\Android\Sdk`（`platforms`: `android-35`/`36`；`build-tools`: `36.0.0`/`36.1.0`；`ndk`: `28.2.13676358`）
+- Rust + `cargo-ndk 4.1.2`（已安装 `aarch64-linux-android`、`armv7-linux-androideabi`、`x86_64-pc-windows-msvc`）
+- 本地代理：`http://127.0.0.1:7890`
 
-### 常用验证命令
+### 常用验证命令（PowerShell 5.1）
 
-```bash
-# 1. Rust 代理内核测试与 Release 编译
-cd core-proxy
-cargo test
-cargo build --release
+```powershell
+# 1. Android TV 全量单测、Lint 与 Release 打包
+$env:HTTP_PROXY="http://127.0.0.1:7890"; $env:HTTPS_PROXY="http://127.0.0.1:7890"
+cd C:\Users\Willard\Desktop\RwPlayer\android-tv
+.\gradlew.bat --no-daemon testDebugUnitTest lintDebug assembleRelease --console=plain
 
-# 2. Flutter 静态检查、测试与 Windows Release 编译
-cd app
-flutter pub get
-flutter analyze --no-fatal-infos
-flutter test
-flutter build windows --release
+# 2. 16 KB 对齐与签名验货
+$bt = "C:\Users\Willard\AppData\Local\Android\Sdk\build-tools\36.1.0"
+$apk = "C:\Users\Willard\Desktop\RwPlayer\android-tv\app\build\outputs\apk\release\app-release.apk"
+& "$bt\zipalign.exe" -c -P 16 -v 4 $apk
+& "$bt\apksigner.bat" verify --print-certs $apk
 ```
 
-> 本地运行时数据目录：`%LOCALAPPDATA%\rw_player\`（包含加密库、索引缓存、海报缓存、16:9 缩略图缓存、音乐标签与音频缓存）。
+---
+
+## 4. 后续建议收尾与实机验证项
+
+- [ ] **Git 提交整理**：确认工作区变动无误后按专题提交至 `feat/android-tv-native`（切勿暂存 `RwPlayer Android TV 移植调研.md`、`*.jks`、`key.properties`、`*.apk`、`*.so`）。
+- [ ] **物理电视 / 电视盒子真机回归**：在真机（如 Sony / LG / 小米 / Apple-TV 类硬件盒子的 Android TV 设备）上重点补验：
+  - **扫码配对实测**：同局域网手机浏览器扫码 `LanPairingServer` 页面回传配置至 TV（`http://10.0.2.15:...` 在模拟器 NAT 下不可由外部手机直连，需在真实局域网 Wi-Fi/有线网段实测）。
+  - **4K HDR / Dolby Vision / SSA-ASS 复杂特效字幕与 AFR 刷新率切换** 真机硬解表现与音画直通（MuMu 模拟器仅报告 `SDR / 60Hz / PCM`）。
+- [ ] **密钥离线备份**：继续妥善保管 `android-tv/rwplayer-release.jks` 与 `key.properties` 的离线备份。
 
 ---
 
-## 4. 待办清单
+## 5. 硬性工程约束与红线
 
-### A. 仓库公开前收尾
-- [x] **添加 `LICENSE` 文件**：采用 MIT License，已同步更新 `README.md` 与 `core-proxy/Cargo.toml`。
-- [x] **清理模板占位符与包标识**：已更新 `app/README.md`，将 Android / iOS / Windows 包标识与版权信息统一为 `io.github.ryanwang2333.rw_player` / `io.github.ryanwang2333.rwPlayer` / `ryanwang2333`。
-- [x] **脱敏测试样例与整理文档/历史**：已替换回归测试中的真实剧集名，更新仓库元信息（仍保持 Private，待需要时手动公开）。
-- [ ] **按需补充 CI**：后续可添加 `.github/workflows/` 自动执行 `cargo test`、`flutter analyze` 与 `flutter test`。
-
-### B. Phase 2 — Android TV 大屏端
-- [ ] 使用 `cargo-ndk` 交叉编译 `arm64-v8a` / `armeabi-v7a` 的 `libcore_proxy.so` 至 `app/android/app/src/main/jniLibs/`。
-- [ ] 通过 `PlayerBackend` 接入 Android 原生 `Media3 (ExoPlayer)` + `SurfaceView`（支持硬解、HDR/杜比视界与音频透传；保留 `ACTION_VIEW` 外部播放器兜底）。
-- [ ] 在 `app/lib/ui/tv/` 实现基于 Cinema Dark 主题的 D-Pad 遥控器焦点界面与局域网扫码配对页（复用 `LanPairingService`），配置 `LEANBACK_LAUNCHER`，自动应用 `ProxyRuntimeConfig.tv()`。
-
-### C. Phase 3 — 移动端与远期扩展
-- [ ] 在 `app/lib/ui/mobile/` 实现响应式触控布局、手势播控与弱网/切网重连。
-- [ ] 按需评估：桌面端画中画 Mini 窗口、CUE 分轨支持等。
-
----
-
-## 5. 硬性工程约束
-
-1. **严禁违反 `PLAN.md` 5 条协议红线**：禁止透传开放末尾 `Range`、禁止启用自动重定向、禁止向 CDN 泄露 `Referer` / `Authorization` / `Cookie` / `Origin`。
-2. **数据彻底本地独立**：严禁引入第三方账号或云端记录同步；离线导出仅允许包含连接信息与可选索引配置。
-3. **FFI 契约同步**：改动 `core-proxy/src/lib.rs` 或 `config.rs` 字段时，同步更新 `app/lib/core/proxy_bridge.dart` 与 `app/lib/models/source_config.dart`。
-4. **视觉与产品边界**：UI 改动以 `rw_theme_tokens.dart` 与 `rw_glass.dart` 为真源（零 `1px` 硬实线、日/夜双主题完整可用），保持单一 OpenList 连接设计，不破坏已验证的 `mpv_kit_video` 零拷贝播控能力。
-5. **验证闭环**：修复 Bug 或改动行为时先复现再修改，交付前必须实际运行相关分析/测试命令。
-
----
-
-## 6. 里程碑索引
-
-| 阶段 / 模块 | 摘要 |
-| --- | --- |
-| Phase 0 | Rust 本地有界分片代理（16 MB 分片、64 KB EOF 主尾分离、302 净化、IPv4 优先、CLI） |
-| Phase 1–1.5 | Windows 桌面端底座、日/夜双主题 UI、单一 OpenList 模型与 `mpv_kit_video` 零拷贝播控 |
-| Phase 1.6 | 只读海报墙（`rw_catalog.json` v1）、三步静默自动发现、ETag 同步、详情页与多季连载展示 |
-| Phase 1.7 | 轻量无损音乐库、标签/封面缓存、1 GB LRU 音频缓存、30m/10m 自动同步、贴底播控条、滑入详情页与收藏海报墙化 |
-| 已知问题修复与轻量化 | 统一剧集模型与重复集号保留、音量/模式持久化、滚轮与弹层隔离、长时长防换行、设置页 4 组轻量化收口与播放偏好扩展 |
+1. **仓库边界**：严禁修改 `app/` 目录（`git diff -- app/` 必须为空）；严禁暂存/提交/删除 `RwPlayer Android TV 移植调研.md`、`*.so`、`*.jks`、`*.keystore`、`key.properties`、`*.apk`。
+2. **Android TV 技术红线**：
+   - 仅产出 `arm64-v8a` 与 `armeabi-v7a` 双 ABI（严禁 `x86`/`x86_64`/`libmpv`），`arm64-v8a` 全部 `.so` 与 Release APK 须满足 16 KB 页对齐。
+   - Jellyfin `media3-ffmpeg-decoder:1.9.0+1` 严格使用 `EXTENSION_RENDERER_MODE_ON`（严禁 `PREFER`）。
+   - `ass-media:0.5.1` 严格使用 `AssRenderType.OVERLAY_CANVAS`（`<=1080p`），与标准 `SubtitleView` 共存并保留熔断降级。
+   - 后台服务 `foregroundServiceType` 严格仅使用 `mediaPlayback`（严禁 `dataSync` / `mediaProcessing`）。
+   - `ExternalPlayerLauncher` 严禁附加 `FLAG_ACTIVITY_NEW_TASK`。
+   - 按 `TvCapabilityProbe` 实测 RAM 自动分档：Rust 分片池 `64/80/96 MB`、ExoPlayer 缓冲硬上限 `24/32/48 MB`（`setPrioritizeTimeOverSizeThresholds(false)`）、ASS 缓存 `20/24/32 MB`。
+   - `android-tv/` 源码中 `io.flutter` 引用数必须为 `0`。
+3. **协议红线（`PLAN.md`）**：禁止透传开放末尾 `Range`、禁止启用自动重定向、禁止向 CDN 泄露 `Referer` / `Authorization` / `Cookie` / `Origin`。
+4. **TV 输入组件铁律**：任何输入框一律复用 `RwTvTextField`（纯展示行 + 原生 `EditText` 弹窗），严禁在 Compose TV 滚动容器内使用行内 `BasicTextField`。

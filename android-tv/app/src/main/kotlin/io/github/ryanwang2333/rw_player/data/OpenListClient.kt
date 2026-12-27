@@ -33,7 +33,13 @@ data class OpenListEntry(
     val modified: String = "",
     @SerialName("type")
     val type: Int = 0,
+    @SerialName("parent")
+    val parent: String = "",
 ) {
+    fun resolveFullPath(currentDir: String): String {
+        val base = if (parent.isNotBlank()) AppSettings.normalizePath(parent) else AppSettings.normalizePath(currentDir)
+        return AppSettings.normalizePath(if (base == "/") "/$name" else "$base/$name")
+    }
     val isVideo: Boolean
         get() {
             if (isDir) return false
@@ -324,8 +330,16 @@ class OpenListClient(
         keywords: String,
         page: Int = 1,
         perPage: Int = 50,
-    ): List<OpenListEntry> = withContext(Dispatchers.IO) {
+    ): OpenListListResult = withContext(Dispatchers.IO) {
         val base = AppSettings.normalizeBaseUrl(settings.baseUrl)
+        var activeToken = settings.token.trim()
+        var refreshedToken: String? = null
+
+        if (activeToken.isEmpty() && settings.canLoginOpenList) {
+            activeToken = login(base, settings.username, settings.password)
+            refreshedToken = activeToken
+        }
+
         val payload = buildJsonObject {
             put("parent", JsonPrimitive(AppSettings.normalizePath(parent)))
             put("keywords", JsonPrimitive(keywords.trim()))
@@ -334,8 +348,32 @@ class OpenListClient(
             put("per_page", JsonPrimitive(perPage))
             put("password", JsonPrimitive(""))
         }.toString()
-        val (code, body) = postJson("$base/api/fs/search", payload, settings.token.ifBlank { null })
-        parseListResponse(body, code)
+
+        val (code, body) = try {
+            val res = postJson("$base/api/fs/search", payload, activeToken.ifEmpty { null })
+            val rootCode = runCatching {
+                json.parseToJsonElement(res.second).jsonObject["code"]?.jsonPrimitive?.intOrNull
+            }.getOrNull()
+            if ((rootCode == 401 || rootCode == 403) && settings.canLoginOpenList) {
+                activeToken = login(base, settings.username, settings.password)
+                refreshedToken = activeToken
+                postJson("$base/api/fs/search", payload, activeToken)
+            } else {
+                res
+            }
+        } catch (e: OpenListApiException) {
+            if ((e.code == 401 || e.code == 403) && settings.canLoginOpenList) {
+                activeToken = login(base, settings.username, settings.password)
+                refreshedToken = activeToken
+                postJson("$base/api/fs/search", payload, activeToken)
+            } else {
+                throw e
+            }
+        }
+        OpenListListResult(
+            entries = parseListResponse(body, code),
+            refreshedToken = refreshedToken,
+        )
     }
 
     private fun postJson(url: String, jsonBody: String, token: String?): Pair<Int, String> {

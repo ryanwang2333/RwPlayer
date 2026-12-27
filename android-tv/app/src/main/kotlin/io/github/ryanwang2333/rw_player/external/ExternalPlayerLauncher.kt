@@ -1,6 +1,7 @@
 package io.github.ryanwang2333.rw_player.external
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -16,12 +17,78 @@ import io.github.ryanwang2333.rw_player.proxy.ProxyKeepAliveService
 object ExternalPlayerLauncher {
     const val REQUEST_CODE_EXTERNAL_PLAYER = 0x5257
 
+    data class ExternalPlayerOption(
+        val packageName: String,
+        val label: String,
+    )
+
     data class ExternalPlayerResult(
         val positionMs: Long,
         val durationMs: Long,
         val completed: Boolean,
     )
 
+    /**
+     * 列出设备上已安装的兼容外部视频播放器，供设置页选择首选外部播放器。
+     */
+    @Suppress("DEPRECATION")
+    fun listInstalledExternalPlayers(context: Context): List<ExternalPlayerOption> {
+        val pm = context.packageManager
+        val probeIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse("http://127.0.0.1/probe.mkv"), "video/*")
+        }
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(
+                probeIntent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+            )
+        } else {
+            pm.queryIntentActivities(probeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+        return resolved
+            .mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName?.trim().orEmpty()
+                if (pkg.isEmpty() || pkg == context.packageName) return@mapNotNull null
+                val label = runCatching { info.loadLabel(pm).toString().trim() }
+                    .getOrDefault("")
+                    .ifEmpty { pkg }
+                ExternalPlayerOption(packageName = pkg, label = label)
+            }
+            .distinctBy { it.packageName }
+    }
+
+    /**
+     * 构造外部播放器启动 Intent（供 `ActivityResultLauncher` 使用）；返回 `null` 表示未检测到可用播放器。
+     */
+    fun prepareLaunchIntent(
+        context: Context,
+        url: String,
+        title: String,
+        fileName: String,
+        startPositionMs: Long,
+        preferredPackage: String? = null,
+        subtitleUrl: String? = null,
+    ): Intent? {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return null
+
+        val mime = resolveMimeType(cleanUrl, fileName)
+        val baseIntent = buildViewIntent(cleanUrl, mime, title, startPositionMs, subtitleUrl)
+        var candidates = queryExternalCandidates(context.packageManager, baseIntent, context.packageName)
+
+        if (candidates.isEmpty() && mime != "video/*") {
+            val fallbackIntent = buildViewIntent(cleanUrl, "video/*", title, startPositionMs, subtitleUrl)
+            candidates = queryExternalCandidates(context.packageManager, fallbackIntent, context.packageName)
+            if (candidates.isNotEmpty()) {
+                return resolveTargetIntent(fallbackIntent, candidates, preferredPackage)
+            }
+        }
+
+        if (candidates.isEmpty()) return null
+        return resolveTargetIntent(baseIntent, candidates, preferredPackage)
+    }
+
+    @Suppress("DEPRECATION")
     fun launch(
         activity: Activity,
         url: String,
@@ -29,28 +96,26 @@ object ExternalPlayerLauncher {
         fileName: String,
         startPositionMs: Long,
         preferredPackage: String? = null,
+        subtitleUrl: String? = null,
     ): Boolean {
-        val cleanUrl = url.trim()
-        if (cleanUrl.isEmpty()) return false
+        val targetIntent = prepareLaunchIntent(
+            context = activity,
+            url = url,
+            title = title,
+            fileName = fileName,
+            startPositionMs = startPositionMs,
+            preferredPackage = preferredPackage,
+            subtitleUrl = subtitleUrl,
+        ) ?: return false
 
-        val mime = resolveMimeType(cleanUrl, fileName)
-        val baseIntent = buildViewIntent(cleanUrl, mime, title, startPositionMs)
-        var candidates = queryExternalCandidates(activity.packageManager, baseIntent, activity.packageName)
-
-        // 若精确 MIME（如 video/x-matroska）查不到播放器，回退至通用 video/* 再查一次
-        if (candidates.isEmpty() && mime != "video/*") {
-            val fallbackIntent = buildViewIntent(cleanUrl, "video/*", title, startPositionMs)
-            candidates = queryExternalCandidates(activity.packageManager, fallbackIntent, activity.packageName)
-            if (candidates.isNotEmpty()) {
-                return launchResolved(activity, fallbackIntent, candidates, preferredPackage)
-            }
+        ProxyKeepAliveService.start(activity)
+        return try {
+            activity.startActivityForResult(targetIntent, REQUEST_CODE_EXTERNAL_PLAYER)
+            true
+        } catch (_: Exception) {
+            ProxyKeepAliveService.stop(activity)
+            false
         }
-
-        if (candidates.isEmpty()) {
-            return false
-        }
-
-        return launchResolved(activity, baseIntent, candidates, preferredPackage)
     }
 
     private fun buildViewIntent(
@@ -58,16 +123,25 @@ object ExternalPlayerLauncher {
         mime: String,
         title: String,
         startPositionMs: Long,
+        subtitleUrl: String?,
     ): Intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(Uri.parse(cleanUrl), mime)
         // MX / JustPlayer / Nova 协议
         putExtra("title", title)
         if (startPositionMs > 0L) {
             putExtra("position", startPositionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            // VLC Long 起始位置协议
+            putExtra("extra_position", startPositionMs)
         }
         putExtra("return_result", true)
         // VLC 协议
         putExtra("from_start", false)
+        val cleanSub = subtitleUrl?.trim().orEmpty()
+        if (cleanSub.isNotEmpty()) {
+            val subUri = Uri.parse(cleanSub)
+            putExtra("subtitles_location", subUri)
+            putExtra("subs", arrayOf(subUri))
+        }
         // 严禁 FLAG_ACTIVITY_NEW_TASK
     }
 
@@ -78,7 +152,10 @@ object ExternalPlayerLauncher {
         ownPackage: String,
     ): List<String> {
         val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+            pm.queryIntentActivities(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+            )
         } else {
             pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
         }
@@ -88,15 +165,15 @@ object ExternalPlayerLauncher {
             .distinct()
     }
 
-    private fun launchResolved(
-        activity: Activity,
+    private fun resolveTargetIntent(
         intent: Intent,
         candidates: List<String>,
         preferredPackage: String?,
-    ): Boolean {
-        val targetIntent = when {
-            !preferredPackage.isNullOrBlank() && candidates.contains(preferredPackage) -> {
-                intent.apply { setPackage(preferredPackage) }
+    ): Intent {
+        val pref = preferredPackage?.trim().orEmpty()
+        return when {
+            pref.isNotEmpty() && candidates.contains(pref) -> {
+                intent.apply { setPackage(pref) }
             }
             candidates.size == 1 -> {
                 intent.apply { setPackage(candidates.first()) }
@@ -105,15 +182,6 @@ object ExternalPlayerLauncher {
                 // 严禁对 chooser 或子 intent 附加 FLAG_ACTIVITY_NEW_TASK
                 Intent.createChooser(intent, "选择外部播放器")
             }
-        }
-
-        ProxyKeepAliveService.start(activity)
-        return try {
-            activity.startActivityForResult(targetIntent, REQUEST_CODE_EXTERNAL_PLAYER)
-            true
-        } catch (_: Exception) {
-            ProxyKeepAliveService.stop(activity)
-            false
         }
     }
 
