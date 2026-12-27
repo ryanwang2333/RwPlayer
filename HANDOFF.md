@@ -28,6 +28,7 @@
   - **TV 端高码率缓冲与 ASS 特效字幕专项修复**：
     - 代理分片池上调至 `128 / 192 / 256 MB`（保持 `16 MB` 分片不变以控制请求数，`prefetch_concurrency` 为 `low=2 / standard=3 / high=3`）；ExoPlayer 缓冲上限上调至 `64 / 96 / 128 MB`（`bufferForPlaybackAfterRebufferMs = 2_000 ms`），并在「设置与连接 → 播放与字幕」新增手动「缓存分级」覆盖开关（`cache_tier_override`: `auto/low/standard/high`）。
     - ASS 特效字幕（`SubtitleAssController` + `PlayerActivity`）：API ≥ 29 默认切换 `AssRenderType.OVERLAY_OPEN_GL`（消除 `OVERLAY_CANVAS` 闪烁，API ≤ 28 保留 `OVERLAY_CANVAS`）；放宽系统 CJK 字体限制至 `48/64 MB` 并扫描 `/system_ext/fonts`、`/vendor/fonts`，`MainActivity` 启动期后台预热缓存消除 `createTrack()` 竞态；新增 `RwAssMatroskaExtractor` 补齐缺失/大小写/`application/octet-stream` 内嵌字体 MIME 白名单；反射补调 `AssRender.setStorageSize(w, h)` 修复错位；严格互斥 `standardSubtitleView` 与 `assViewContainer` 防止顶部特效触发底部字幕上飞，HUD 角标透出实际渲染管线。
+    - 自动连播切集修复（`PlayerActivity`）：倒计时结束前先置空 `autoNextCountdownJob` 避免自取消；原地切集/重试时先 `clearVideoSurfaceView` 并重建 `SurfaceView`，先移除视图再延迟释放旧 `assController` 规避与 `AssRenderThread` 及部分 TV SoC `MediaCodec` 的复用竞态；切集字幕解析改为 `resolveMatchingSubtitlesWithToken` 并回写刷新后的 JWT Token。
   - 边界检查：`android-tv/` Kotlin 源码 `io.flutter` 命中数为 `0`
   - **MuMu 模拟器实测（`127.0.0.1:16416`）**：已覆盖安装最新 Release APK（新版桌面图标与 TV Banner 实机展示正常，冷启动直达剧集页），完成全部核心页面（剧集/电影墙/搜索/动漫/音乐/收藏/历史/文件目录/设置扫码与高级面板/诊断）与真实视频（1080P H.264、4.90–8.42 MB/s 代理分片流、硬件解码、0 丢帧、HUD 统计、倍速抽屉）、无损 FLAC 音乐播放验收，全程 **0 崩溃 / 0 ANR**。
 

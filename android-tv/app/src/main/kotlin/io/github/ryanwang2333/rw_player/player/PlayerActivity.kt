@@ -703,18 +703,23 @@ class PlayerActivity : ComponentActivity() {
                     uiState.update { it.copy(statusHint = "切集失败：${err.message.orEmpty()}") }
                     return@launch
                 }
-                val subJson = coordinator.resolveMatchingSubtitlesJson(
+                val subRes = coordinator.resolveMatchingSubtitlesWithToken(
                     memoryTier = memoryTier,
                     settings = settings,
                     videoFilePath = target.filePath,
                 )
+                subRes.refreshedToken?.takeIf { it.isNotBlank() }?.let { tok ->
+                    val updated = settings.copy(token = tok)
+                    settingsSnapshot = updated
+                    runCatching { SettingsRepository(this@PlayerActivity).save(updated) }
+                }
                 if (hasClosed) return@launch
                 playlistIndex = nextIdx
                 mediaUrl = streamUrl
                 mediaTitle = target.title.ifBlank { mediaTitle }
                 mediaSubtitle = target.subtitle
                 mediaPath = target.filePath
-                externalSubtitlesJson = subJson
+                externalSubtitlesJson = subRes.subtitlesJson
                 // 切集重置 ASS 绕过标志，恢复高规格字幕优先尝试
                 assBypassed = false
                 val savedRec = userLibraryRepo?.getProgress(target.filePath)
@@ -747,6 +752,8 @@ class PlayerActivity : ComponentActivity() {
                 delay(1_000L)
             }
             uiState.update { it.copy(autoPlayCountdownSec = null) }
+            // 先清空自身引用，避免 jumpToEpisodeIndex() 内调用 cancelAutoNextCountdown() 触发自取消
+            autoNextCountdownJob = null
             switchEpisodeByOffset(1)
         }
     }
@@ -795,15 +802,39 @@ class PlayerActivity : ComponentActivity() {
         isCurrentSubtitleAss = false
         autoTracksAppliedForCurrentMedia = false
 
+        val hadExistingPlayer = exoPlayer != null
         exoPlayer?.let { old ->
+            runCatching { old.clearVideoSurfaceView(surfaceView) }
             runCatching { old.stop() }
             runCatching { old.release() }
         }
         exoPlayer = null
 
-        assController?.let { old -> runCatching { old.release() } }
+        // 先移除视图触发 SurfaceTexture/View detach，再延迟释放 native libass 指针，避免与 AssRenderThread 竞态
+        val oldAssController = assController
         assController = null
         assViewContainer?.removeAllViews()
+        oldAssController?.let { old ->
+            mainHandler.post { runCatching { old.release() } }
+        }
+
+        // 原地切集/重试时重建底层 SurfaceView，规避部分 TV SoC 复用同一 Surface 导致 MediaCodec 初始化报错
+        if (hadExistingPlayer && ::aspectLayout.isInitialized) {
+            val oldSurface = surfaceView
+            val idx = aspectLayout.indexOfChild(oldSurface)
+            if (idx >= 0) {
+                aspectLayout.removeViewAt(idx)
+                surfaceView = SurfaceView(this)
+                aspectLayout.addView(
+                    surfaceView,
+                    idx,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+        }
 
         val controller = SubtitleAssController(
             memoryTier = memoryTier,
