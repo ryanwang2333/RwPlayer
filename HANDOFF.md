@@ -8,7 +8,7 @@
 ## 1. 当前状态总览
 
 - **当前活动分支**：`feat/android-tv-native`（基线 `main` / `7980323`）
-- **最新里程碑**：已完成 **Step 4（`v0.3.0-tv` / `versionCode = 2`）全面收尾**（Commit `a75be17`），完成**桌面端（`app/`）与 Android TV 端（`android-tv/`）的「剧集 / 电影」顺位互换及启动默认落「剧集」调整**，并已统一替换全端应用图标与 Android TV Leanback Banner（基于根目录 `Logo.png` 派生 Windows `app_icon.ico`、Android TV `mipmap-*` + `drawable-xhdpi/tv_banner.png`、Flutter Android `mipmap-*` 与 iOS `AppIcon.appiconset`）且完成双端 Release 重编与 MuMu 实机验收
+- **最新里程碑**：已完成 **Step 4（`v0.3.0-tv` / `versionCode = 2`）全面收尾**（Commit `a75be17`），完成**桌面端（`app/`）与 Android TV 端（`android-tv/`）的「剧集 / 电影」顺位互换及启动默认落「剧集」调整**，并已统一替换全端应用图标与 Android TV Leanback Banner（基于新版 Logo 原图派生 Windows `app_icon.ico`、Android TV `mipmap-*` + `drawable-xhdpi/tv_banner.png`、Flutter Android `mipmap-*` 与 iOS `AppIcon.appiconset`）且完成双端 Release 重编与 MuMu 实机验收
 - **已完成里程碑（纯原生 Android TV，Jetpack Compose for TV）**：
   - **Step 1 / 1.1**：独立 Gradle + Compose for TV 工程、`core-proxy` Android JNI 桥与双 ABI 16 KB `.so`、纯 Kotlin `StateFlow`/`SharedFlow` 音视频桥（零 `io.flutter`）、R8 保活规则、`DoubleBackExitTracker` 退出胶囊。
   - **Step 2 / 2.1 / 2.2**：全局行级拓扑焦点框架 `RwTvFocusKit`、原生数据层（Keystore AES-256-GCM 设置库、`OpenListClient`、`CatalogRepository`、`ProxySessionCoordinator`）、影院级 Compose 播放器与 `RwTvTextField`（行内纯展示 + 独立弹窗原生 `EditText`）。
