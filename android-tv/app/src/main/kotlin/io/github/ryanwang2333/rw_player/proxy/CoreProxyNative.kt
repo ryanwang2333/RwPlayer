@@ -19,7 +19,7 @@ object CoreProxyNative {
 
     const val POOL_LOW_MB = 128
     const val POOL_STD_MB = 192
-    const val POOL_HIGH_MB = 256
+    const val POOL_HIGH_MB = 320
 
     const val CHUNK_SIZE_BYTES = 16L * 1024L * 1024L
 

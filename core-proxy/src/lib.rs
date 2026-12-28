@@ -86,6 +86,7 @@ impl ProxyEngine {
     }
 
     pub async fn register_media(&self, req: RegisterMediaRequest) -> String {
+        self.telemetry.clear_last_stream_error();
         let media_id = self.url_cache.register(req).await;
         let file_name = self.url_cache.file_name(&media_id).await;
         self.stream_url_with_name(&media_id, file_name.as_deref())

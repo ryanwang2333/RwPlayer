@@ -1,13 +1,13 @@
 //! 2–3 路并发预读调度器：串联 UrlCache、ChunkPool、TailSplit 与 Connector。
 
-use crate::cache::chunk_pool::{ChunkKey, ChunkLookup, ChunkPool};
+use crate::cache::chunk_pool::{ChunkHandle, ChunkKey, ChunkLookup, ChunkPool, StreamingBuffer};
 use crate::cache::url_cache::UrlCache;
 use crate::config::ProxyConfig;
 use crate::error::{ProxyError, ProxyResult};
 use crate::fetcher::connector::{build_clean_cdn_headers, ClientPool};
 use crate::fetcher::tail_split::{plan_upstream_ranges, ByteRange};
 use crate::telemetry::TelemetryStore;
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use futures_util::StreamExt;
 use reqwest::Client;
 use std::collections::HashMap;
@@ -101,21 +101,64 @@ impl ChunkScheduler {
         Ok((resolved.file_size, resolved.content_type))
     }
 
-    /// 读取指定逻辑分片，并自动触发后续窗口的并发预读。
+    /// 获取分片句柄（命中直接返回 Ready；未命中/在途立刻返回 Streaming 供边收边吐），
+    /// 并自动触发后续窗口的 2–3 路并发预读（不增加上游请求数）。
+    pub async fn read_chunk_handle(
+        self: &Arc<Self>,
+        media_id: &str,
+        chunk_index: u64,
+        file_size: u64,
+    ) -> ProxyResult<ChunkHandle> {
+        self.chunk_pool.unpin_other_media(media_id).await;
+        let cancel = self.update_prefetch_window(media_id, chunk_index).await;
+
+        let handle = self
+            .claim_or_spawn_chunk(media_id, chunk_index, file_size, None)
+            .await;
+
+        self.spawn_prefetch(media_id, chunk_index, file_size, cancel)
+            .await;
+
+        Ok(handle)
+    }
+
+    /// 读取完整逻辑分片（阻塞等待整片下载完成），并自动触发后续窗口并发预读。
     pub async fn read_chunk(
         self: &Arc<Self>,
         media_id: &str,
         chunk_index: u64,
         file_size: u64,
     ) -> ProxyResult<Bytes> {
-        self.chunk_pool.unpin_other_media(media_id).await;
-        let cancel = self.update_prefetch_window(media_id, chunk_index).await;
+        let handle = self.read_chunk_handle(media_id, chunk_index, file_size).await?;
+        match handle {
+            ChunkHandle::Ready(bytes) => Ok(bytes),
+            ChunkHandle::Streaming(buf) => {
+                let mut out = bytes::BytesMut::new();
+                let mut offset = 0usize;
+                loop {
+                    match buf
+                        .read_at(offset, 256 * 1024)
+                        .await
+                        .map_err(ProxyError::OpenList)?
+                    {
+                        Some(slice) => {
+                            offset += slice.len();
+                            out.extend_from_slice(&slice);
+                        }
+                        None => return Ok(out.freeze()),
+                    }
+                }
+            }
+        }
+    }
 
-        let data = self
-            .fetch_or_get_chunk(media_id, chunk_index, file_size, None)
-            .await?;
-
-        // 后台触发 2–3 路预读（不阻塞当前返回）
+    async fn spawn_prefetch(
+        self: &Arc<Self>,
+        media_id: &str,
+        chunk_index: u64,
+        file_size: u64,
+        cancel: CancellationToken,
+    ) {
         let total_chunks = file_size.div_ceil(self.config.chunk_size_bytes);
         for offset in 1..=(self.config.prefetch_concurrency as u64) {
             let next_idx = chunk_index + offset;
@@ -134,12 +177,54 @@ impl ChunkScheduler {
             let token = cancel.clone();
             tokio::spawn(async move {
                 let _ = this
-                    .fetch_or_get_chunk(&mid, next_idx, file_size, Some(token))
+                    .claim_or_spawn_chunk(&mid, next_idx, file_size, Some(token))
                     .await;
             });
         }
+    }
 
-        Ok(data)
+    async fn claim_or_spawn_chunk(
+        self: &Arc<Self>,
+        media_id: &str,
+        chunk_index: u64,
+        file_size: u64,
+        cancel: Option<CancellationToken>,
+    ) -> ChunkHandle {
+        let key = ChunkKey {
+            media_id: media_id.to_string(),
+            chunk_index,
+        };
+
+        match self.chunk_pool.lookup_or_claim(key.clone()).await {
+            ChunkLookup::Hit(data) => ChunkHandle::Ready(data),
+            ChunkLookup::InFlight(buf) => ChunkHandle::Streaming(buf),
+            ChunkLookup::Miss(buf) => {
+                let this = Arc::clone(self);
+                let mid = media_id.to_string();
+                let worker_buf = Arc::clone(&buf);
+                tokio::spawn(async move {
+                    let res = this
+                        .download_chunk_with_retry(&mid, chunk_index, file_size, cancel, &worker_buf)
+                        .await;
+                    let total_chunks = file_size.div_ceil(this.config.chunk_size_bytes);
+                    let is_pinned = chunk_index == 0 || chunk_index + 1 == total_chunks;
+                    match res {
+                        Ok(()) => {
+                            let full = worker_buf.assemble_bytes();
+                            this.chunk_pool
+                                .complete_success(key, full, is_pinned, worker_buf)
+                                .await;
+                        }
+                        Err(e) => {
+                            this.chunk_pool
+                                .complete_failure(&key, e.to_string(), worker_buf)
+                                .await;
+                        }
+                    }
+                });
+                ChunkHandle::Streaming(buf)
+            }
+        }
     }
 
     async fn update_prefetch_window(&self, media_id: &str, chunk_index: u64) -> CancellationToken {
@@ -169,64 +254,14 @@ impl ChunkScheduler {
         }
     }
 
-    async fn fetch_or_get_chunk(
-        &self,
-        media_id: &str,
-        chunk_index: u64,
-        file_size: u64,
-        cancel: Option<CancellationToken>,
-    ) -> ProxyResult<Bytes> {
-        let key = ChunkKey {
-            media_id: media_id.to_string(),
-            chunk_index,
-        };
-
-        match self.chunk_pool.lookup_or_claim(key.clone()).await {
-            ChunkLookup::Hit(data) => Ok(data),
-            ChunkLookup::InFlight(mut rx) => {
-                let wait_res = rx
-                    .wait_for(|v| v.is_some())
-                    .await
-                    .map_err(|_| ProxyError::Cancelled)?;
-                match wait_res.as_ref() {
-                    Some(Ok(bytes)) => Ok(bytes.clone()),
-                    Some(Err(msg)) => Err(ProxyError::OpenList(msg.clone())),
-                    None => Err(ProxyError::Cancelled),
-                }
-            }
-            ChunkLookup::Miss(tx) => {
-                let res = self
-                    .download_chunk_with_retry(media_id, chunk_index, file_size, cancel)
-                    .await;
-
-                let total_chunks = file_size.div_ceil(self.config.chunk_size_bytes);
-                let is_pinned = chunk_index == 0 || chunk_index + 1 == total_chunks;
-
-                match res {
-                    Ok(bytes) => {
-                        self.chunk_pool
-                            .complete_success(key, bytes.clone(), is_pinned, tx)
-                            .await;
-                        Ok(bytes)
-                    }
-                    Err(e) => {
-                        self.chunk_pool
-                            .complete_failure(&key, e.to_string(), tx)
-                            .await;
-                        Err(e)
-                    }
-                }
-            }
-        }
-    }
-
     async fn download_chunk_with_retry(
         &self,
         media_id: &str,
         chunk_index: u64,
         file_size: u64,
         cancel: Option<CancellationToken>,
-    ) -> ProxyResult<Bytes> {
+        buf: &StreamingBuffer,
+    ) -> ProxyResult<()> {
         let _permit = self
             .concurrency_sem
             .acquire()
@@ -235,7 +270,7 @@ impl ChunkScheduler {
         self.telemetry.inc_workers();
 
         let result = self
-            .download_chunk_inner(media_id, chunk_index, file_size, cancel)
+            .download_chunk_inner(media_id, chunk_index, file_size, cancel, buf)
             .await;
 
         self.telemetry.dec_workers();
@@ -248,7 +283,8 @@ impl ChunkScheduler {
         chunk_index: u64,
         file_size: u64,
         cancel: Option<CancellationToken>,
-    ) -> ProxyResult<Bytes> {
+        buf: &StreamingBuffer,
+    ) -> ProxyResult<()> {
         let chunk_start = chunk_index * self.config.chunk_size_bytes;
         let chunk_end = ((chunk_index + 1) * self.config.chunk_size_bytes - 1).min(file_size - 1);
         let plan = plan_upstream_ranges(
@@ -264,26 +300,25 @@ impl ChunkScheduler {
         }
 
         let expected_chunk_len = (chunk_end - chunk_start + 1) as usize;
-        let mut combined = BytesMut::with_capacity(expected_chunk_len);
+        let mut received_total = 0usize;
 
         for segment in plan {
-            let seg_bytes = self
-                .fetch_segment_with_refresh(media_id, segment, cancel.as_ref())
+            let seg_len = self
+                .fetch_segment_with_refresh(media_id, segment, cancel.as_ref(), buf)
                 .await?;
-            combined.extend_from_slice(&seg_bytes);
+            received_total += seg_len;
         }
 
-        if combined.len() != expected_chunk_len {
+        if received_total != expected_chunk_len {
             return Err(ProxyError::UpstreamHttp {
                 status: 206,
                 message: format!(
-                    "chunk {chunk_index} assembled length mismatch: expected {expected_chunk_len}, got {}",
-                    combined.len()
+                    "chunk {chunk_index} assembled length mismatch: expected {expected_chunk_len}, got {received_total}"
                 ),
             });
         }
 
-        Ok(combined.freeze())
+        Ok(())
     }
 
     async fn fetch_segment_with_refresh(
@@ -291,7 +326,8 @@ impl ChunkScheduler {
         media_id: &str,
         segment: ByteRange,
         cancel: Option<&CancellationToken>,
-    ) -> ProxyResult<Bytes> {
+        buf: &StreamingBuffer,
+    ) -> ProxyResult<usize> {
         let max_attempts = 3;
         let mut last_err = ProxyError::Cancelled;
 
@@ -303,16 +339,19 @@ impl ChunkScheduler {
             }
 
             let resolved = self.url_cache.get_or_resolve(media_id).await?;
+            let mut emitted_any = false;
             match self
                 .fetch_single_range(
                     &resolved.direct_url,
                     resolved.bypass_system_proxy,
                     segment,
                     cancel,
+                    buf,
+                    &mut emitted_any,
                 )
                 .await
             {
-                Ok(bytes) => return Ok(bytes),
+                Ok(len) => return Ok(len),
                 Err(ProxyError::LinkExpired(code)) => {
                     tracing::warn!(
                         media_id,
@@ -324,6 +363,9 @@ impl ChunkScheduler {
                     self.url_cache
                         .refresh_after_expiry(media_id, &resolved.direct_url)
                         .await?;
+                    if emitted_any {
+                        return Err(last_err);
+                    }
                 }
                 Err(ProxyError::Cancelled) => return Err(ProxyError::Cancelled),
                 Err(e) => {
@@ -331,10 +373,15 @@ impl ChunkScheduler {
                         media_id,
                         range = %segment.to_header_value(),
                         attempt,
+                        emitted_any,
                         error = %e,
-                        "segment fetch error, backing off"
+                        "segment fetch error"
                     );
                     last_err = e;
+                    // 若该段已向 StreamingBuffer 推送过字节，绝不原地重发，以免下游读到重复数据
+                    if emitted_any {
+                        return Err(last_err);
+                    }
                     let backoff = Duration::from_millis(300 * (1 << attempt));
                     tokio::time::sleep(backoff).await;
                 }
@@ -350,7 +397,9 @@ impl ChunkScheduler {
         bypass_system_proxy: bool,
         segment: ByteRange,
         cancel: Option<&CancellationToken>,
-    ) -> ProxyResult<Bytes> {
+        out_buf: &StreamingBuffer,
+        emitted_any: &mut bool,
+    ) -> ProxyResult<usize> {
         let range_header = segment.to_header_value();
         let headers = build_clean_cdn_headers(&range_header, &self.config.user_agent)?;
         let client = self.current_cdn_client(bypass_system_proxy);
@@ -397,7 +446,7 @@ impl ChunkScheduler {
             });
         }
 
-        let mut buf = BytesMut::with_capacity(expected);
+        let mut received = 0usize;
         let mut stream = resp.bytes_stream();
 
         while let Some(item) = stream.next().await {
@@ -411,14 +460,14 @@ impl ChunkScheduler {
                     status = code,
                     range = %range_header,
                     expected_bytes = expected,
-                    received_bytes = buf.len(),
+                    received_bytes = received,
                     error = %e,
                     "upstream stream read failed mid-segment"
                 );
                 ProxyError::Network(e)
             })?;
-            if buf.len() + piece.len() > expected {
-                let actual = buf.len() + piece.len();
+            if received + piece.len() > expected {
+                let actual = received + piece.len();
                 tracing::warn!(
                     status = code,
                     range = %range_header,
@@ -434,27 +483,30 @@ impl ChunkScheduler {
                 });
             }
             self.telemetry.add_downloaded_bytes(piece.len() as u64);
-            buf.extend_from_slice(&piece);
+            received += piece.len();
+            if !piece.is_empty() {
+                *emitted_any = true;
+                out_buf.push(piece);
+            }
         }
 
-        let actual = buf.len();
-        if actual != expected {
+        if received != expected {
             tracing::warn!(
                 status = code,
                 range = %range_header,
                 expected_bytes = expected,
-                actual_bytes = actual,
+                actual_bytes = received,
                 "upstream range response incomplete/truncated"
             );
             return Err(ProxyError::UpstreamHttp {
                 status: code,
                 message: format!(
-                    "incomplete range response for {range_header}: expected {expected} bytes, got {actual} (HTTP {code})"
+                    "incomplete range response for {range_header}: expected {expected} bytes, got {received} (HTTP {code})"
                 ),
             });
         }
 
-        Ok(buf.freeze())
+        Ok(received)
     }
 }
 
@@ -540,7 +592,10 @@ mod tests {
 
         let res = scheduler.read_chunk(&media_id, 0, 1024).await;
         assert!(res.is_err(), "truncated segment must fail");
-        assert!(attempts.load(Ordering::SeqCst) >= 3, "should retry on truncation");
+        assert!(
+            attempts.load(Ordering::SeqCst) >= 1,
+            "should attempt upstream fetch at least once (no duplicate mid-stream retry after bytes emitted)"
+        );
 
         let key = ChunkKey {
             media_id,

@@ -136,7 +136,7 @@ class PlayerActivity : ComponentActivity() {
 
         private const val LOW_MEM_BUFFER_BYTES = 64 * 1024 * 1024
         private const val STD_MEM_BUFFER_BYTES = 96 * 1024 * 1024
-        private const val HIGH_MEM_BUFFER_BYTES = 128 * 1024 * 1024
+        private const val HIGH_MEM_BUFFER_BYTES = 160 * 1024 * 1024
         private const val CINEMA_SUBTITLE_BOTTOM_PADDING_FRACTION = 0.06f
 
         /**
@@ -232,9 +232,13 @@ class PlayerActivity : ComponentActivity() {
             forceStandardMode: Boolean,
             assActive: Boolean,
             isNearEndEof: Boolean = false,
+            isDvDecodingError: Boolean = false,
+            dvFallbackAttempted: Boolean = false,
+            hdr10Only: Boolean = false,
         ): String = when {
             isNearEndEof -> "treat_as_ended"
             isIoPlaybackError(errorCode) && ioRetryCount < 1 -> "retry_io"
+            isDvDecodingError && !dvFallbackAttempted && !hdr10Only -> "fallback_hdr10"
             !isIoPlaybackError(errorCode) && !assBypassed && !forceStandardMode && assActive -> "bypass_ass"
             else -> "show_error"
         }
@@ -430,10 +434,14 @@ class PlayerActivity : ComponentActivity() {
     private var currentErrorCode: String? = null
     private var currentErrorMessage: String? = null
     private var assBypassed: Boolean = false
+    private var dvFallbackAttempted: Boolean = false
     private var ioRetryCount: Int = 0
     private var hasClosed: Boolean = false
     private var endedByNearEndEof: Boolean = false
     private var wasPlayingBeforePause: Boolean = false
+    private var externalPlayerActive: Boolean = false
+    private var externalPlayerSavedPosMs: Long = 0L
+    private var externalPlayerWasPlaying: Boolean = false
     private var isCurrentSubtitleAss: Boolean = false
     private var currentSubSampleMime: String = ""
     private var currentSubCodecs: String = ""
@@ -453,6 +461,8 @@ class PlayerActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult(),
     ) { res ->
         ProxyKeepAliveService.stop(this)
+        val savedPos = externalPlayerSavedPosMs
+        externalPlayerActive = false
         val parsed = ExternalPlayerLauncher.parseExternalPlayerResult(res.data)
         if (parsed != null) {
             userLibraryRepo?.saveWatchProgress(
@@ -469,9 +479,17 @@ class PlayerActivity : ComponentActivity() {
                 durationMs = parsed.durationMs,
                 reason = if (parsed.completed) "external_completed" else "external_return",
             )
-            if (!parsed.completed && parsed.positionMs > 0L) {
-                exoPlayer?.seekTo(parsed.positionMs)
+            if (parsed.completed) {
+                closeAndFinish("external_completed")
+                return@registerForActivityResult
             }
+            if (!hasClosed) {
+                val resumeAt = parsed.positionMs.coerceAtLeast(0L)
+                initPlayer(forceStandardMode = assBypassed, resumePositionMs = resumeAt)
+            }
+        } else if (!hasClosed) {
+            // 外部播放器未回传有效进度时，重建播放器回到切走前位置，避免后台释放后黑屏或残留报错
+            initPlayer(forceStandardMode = assBypassed, resumePositionMs = savedPos)
         }
     }
 
@@ -625,6 +643,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         runCatching { applyImmersiveFullscreen() }
+        if (externalPlayerActive) return
         val p = exoPlayer
         if (p != null && !hasClosed && wasPlayingBeforePause && currentErrorCode == null) {
             p.play()
@@ -971,8 +990,9 @@ class PlayerActivity : ComponentActivity() {
                 mediaSubtitle = target.subtitle
                 mediaPath = target.filePath
                 externalSubtitlesJson = subRes.subtitlesJson
-                // 切集重置 ASS 绕过与 IO 重试计数，恢复高规格字幕优先尝试
+                // 切集重置 ASS 绕过、DV 回退与 IO 重试计数，恢复高规格字幕与 DV 优先尝试
                 assBypassed = false
+                dvFallbackAttempted = false
                 ioRetryCount = 0
                 val savedRec = userLibraryRepo?.getProgress(target.filePath)
                 startPositionMs = if (savedRec != null && savedRec.isResumable) savedRec.positionMs else 0L
@@ -1109,7 +1129,7 @@ class PlayerActivity : ComponentActivity() {
 
         val targetBufferBytes = resolveTargetBufferBytes(memoryTier)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 30_000, 1_500, 2_000)
+            .setBufferDurationsMs(20_000, 45_000, 1_500, 4_000)
             .setTargetBufferBytes(targetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
@@ -1305,6 +1325,12 @@ class PlayerActivity : ComponentActivity() {
                     error,
                 )
 
+                val vf = player.videoFormat
+                val isDvTrack = vf?.sampleMimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) ||
+                    vf?.codecs?.lowercase(Locale.US)?.contains("dvhe") == true ||
+                    vf?.codecs?.lowercase(Locale.US)?.contains("dvh1") == true
+                val isDvDecodingError = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED && isDvTrack
+
                 val action = resolveErrorRetryAction(
                     errorCode = error.errorCode,
                     ioRetryCount = ioRetryCount,
@@ -1312,9 +1338,32 @@ class PlayerActivity : ComponentActivity() {
                     forceStandardMode = forceStandardMode,
                     assActive = assController?.isDegraded == false,
                     isNearEndEof = nearEndEof,
+                    isDvDecodingError = isDvDecodingError,
+                    dvFallbackAttempted = dvFallbackAttempted,
+                    hdr10Only = hdrMode == "hdr10_only",
                 )
                 val retryPos = if (durMs > 0L) posMs else startPositionMs
                 when (action) {
+                    "fallback_hdr10" -> {
+                        dvFallbackAttempted = true
+                        hdrMode = "hdr10_only"
+                        PlayerBridge.emitWarning(
+                            mediaPath,
+                            "Dolby Vision 硬解异常（${error.errorCodeName}），已自动切换 HDR10 兼容模式重试",
+                        )
+                        uiState.update {
+                            it.copy(
+                                hdrMode = hdrMode,
+                                statusHint = "DV 硬解异常，已切换 HDR10 兼容模式重试...",
+                            )
+                        }
+                        mainHandler.post {
+                            if (!hasClosed) {
+                                initPlayer(forceStandardMode = forceStandardMode, resumePositionMs = retryPos)
+                            }
+                        }
+                        return
+                    }
                     "treat_as_ended" -> {
                         endedByNearEndEof = true
                         Log.w(TAG, "Treating near-end EOF ($posMs/$durMs ms) as playback ended for auto-next")
@@ -1860,8 +1909,30 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun releasePlayerInstanceOnly() {
+        mainHandler.removeCallbacks(progressTickRunnable)
+        mainHandler.removeCallbacks(seekCommitRunnable)
+        cancelAutoNextCountdown()
+        seekStateMachine.cancel()
+
+        val oldPlayer = exoPlayer
+        exoPlayer = null
+        if (oldPlayer != null) {
+            runCatching { oldPlayer.clearVideoSurfaceView(surfaceView) }
+            runCatching { oldPlayer.stop() }
+            runCatching { oldPlayer.release() }
+        }
+
+        val oldAss = assController
+        assController = null
+        assViewContainer?.removeAllViews()
+        oldAss?.let { old ->
+            mainHandler.post { runCatching { old.release() } }
+        }
+    }
+
     private fun openInExternalPlayer() {
-        val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: externalPlayerSavedPosMs
         val intent = ExternalPlayerLauncher.prepareLaunchIntent(
             context = this,
             url = mediaUrl,
@@ -1876,12 +1947,24 @@ class PlayerActivity : ComponentActivity() {
             }
             return
         }
+        // 启动外部播放器前彻底释放 ExoPlayer 与硬件解码器（避免与外部播放器抢占 4K DV 硬解通道）
+        externalPlayerSavedPosMs = pos
+        externalPlayerWasPlaying = exoPlayer?.playWhenReady == true
+        externalPlayerActive = true
+        currentErrorCode = null
+        currentErrorMessage = null
+        releasePlayerInstanceOnly()
+
         ProxyKeepAliveService.start(this)
         runCatching {
             externalPlayerResultLauncher.launch(intent)
         }.onFailure {
+            externalPlayerActive = false
             ProxyKeepAliveService.stop(this)
             uiState.update { it.copy(statusHint = "拉起外部播放器失败") }
+            if (!hasClosed) {
+                initPlayer(forceStandardMode = assBypassed, resumePositionMs = pos)
+            }
         }
     }
 

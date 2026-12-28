@@ -8,7 +8,7 @@
 ## 1. 当前状态总览
 
 - **当前活动分支**：`feat/android-tv-native`（固定 worktree：`C:\Users\Willard\Desktop\RwPlayer\.worktrees\tv`，基线 `main` / `7980323`）
-- **最新里程碑**：已完成 **`v0.3.7-tv`（`versionCode = 9`）** `auto` 音轨“跟随片源”修复（新增 `SourceFirstTrackSelector` 绕开 Media3 系统中文语言回退、双渲染器合并防 TrueHD 被 AC3 国语反杀、消除 `onCreate` 配置/字幕记忆异步竞态、对齐字幕签名重算与同源记忆回退）；此前 **`v0.3.6-tv`（`versionCode = 8`，Commit `6d52c68`）** 完成片尾 `EOFException` 智能判定与诊断增强；**`v0.3.5-tv`（`versionCode = 7`，Commit `52d6992`）** 完成纯 Media3 多对象 PGS 解码与影院风全透明底 SRT 样式（真机实测通过）；`v0.3.4-tv`（`versionCode = 6`）完成 ASS 字幕全链路修复；`v0.3.3-tv`（`versionCode = 5`，Commit `374f6f7`）完成双层背景预取队列与双击退出焦点恢复
+- **最新里程碑**：已完成 **`v0.3.8-tv`（`versionCode = 10`）** 播放稳定性与大文件缓冲修复（`core-proxy` 边收边吐零增量上游请求、`last_stream_error` 新会话清空、high 档代理池 320 MB / Exo 160 MB / 重缓冲门槛 4s、切外部播放器先释放硬解通道返回后重建、DV 解码失败自动切 `hdr10_only` 重试、右上角双 `DV` 徽章去重、错误弹窗详情扩至 8 行）；此前 **`v0.3.7-tv`（`versionCode = 9`，Commit `c856731`）** 完成 `auto` 音轨“跟随片源”修复；**`v0.3.6-tv`（`versionCode = 8`，Commit `6d52c68`）** 完成片尾 `EOFException` 智能判定与诊断增强；**`v0.3.5-tv`（`versionCode = 7`，Commit `52d6992`）** 完成纯 Media3 多对象 PGS 解码与影院风全透明底 SRT 样式（真机实测通过）；`v0.3.4-tv`（`versionCode = 6`）完成 ASS 字幕全链路修复；`v0.3.3-tv`（`versionCode = 5`，Commit `374f6f7`）完成双层背景预取队列与双击退出焦点恢复
 - **已完成里程碑（纯原生 Android TV，Jetpack Compose for TV）**：
   - **Step 1 / 1.1**：独立 Gradle + Compose for TV 工程、`core-proxy` Android JNI 桥与双 ABI 16 KB `.so`、纯 Kotlin `StateFlow`/`SharedFlow` 音视频桥（零 `io.flutter`）、R8 保活规则、`DoubleBackExitTracker` 退出胶囊。
   - **Step 2 / 2.1 / 2.2**：全局行级拓扑焦点框架 `RwTvFocusKit`、原生数据层（Keystore AES-256-GCM 设置库、`OpenListClient`、`CatalogRepository`、`ProxySessionCoordinator`）、影院级 Compose 播放器与 `RwTvTextField`（行内纯展示 + 独立弹窗原生 `EditText`）。
@@ -19,9 +19,16 @@
     - **全页面对等重构**：新增 `SearchScreen`（全局搜索 + 远端网盘搜索）、`FavoritesScreen`、`HistoryScreen`、`FileBrowserScreen`；增强 `HomeMoviesScreen`（续播 Hero + 进度条 + 已看绿点 + 骨架屏）、`MediaDetailScreen`（续播按钮 + 收藏/定位目录 + 正/倒序 + `tmdbSeasonCounts` + 分集进度）、`MusicScreen`（网盘目录/我喜欢的音乐双页签 + 封面图 + 可聚焦进度条 + 播放模式切换 + LRC 歌词面板 + VSync 均衡器 + 侧栏迷你播放胶囊）；重做 4 分组 `SettingsScreen`（含折叠高级连接、扫码配对、离线导入导出、缓存统计/清理、自更新）与实时遥测 `DiagnosticsScreen`。
     - **播放器收尾与视觉细节打磨**：新增 `选集` / `画面比例` 焦点围栏抽屉、5 秒播完自动连播倒计时、`SubtitleMatcher` 自动选轨与目录记忆、`subtitleScale` 字幕缩放、实时代理遥测统计卡、`ActivityResultLauncher` 外部播放回传、低内存字体上限 16 MB；修复 `RwMetaBadge` 聚焦深底高对比、侧栏抽屉遮罩防透字、详情/设置/诊断首焦置顶。
 - **最新已验货 Release APK**：
-  - `C:\Users\Willard\Desktop\RwPlayer\releases\RwPlayer-v0.3.7-tv-release.apk`（`25,546,026` 字节，`versionCode = 9`，`versionName = "0.3.7-tv"`，正式签名 `rwplayer-release.jks`，SHA-256：`BE12CAA2045D2D6A2F234E81C84FDF848B6896AF3E739ADE4EDE6F722C3915A2`，内置 `NotoSansSC-Regular.otf` 兜底字体、`ass-media:0.6.0-rc01` 与自定义 `RwPgsSubtitleParser`）
-  - 内置 `arm64-v8a` / `armeabi-v7a` 双 ABI 最新 `libcore_proxy.so`（`2,929,928` / `1,828,084` 字节）
-- **v0.3.7-tv 音轨/字幕选择修复与验证**：
+  - `C:\Users\Willard\Desktop\RwPlayer\releases\RwPlayer-v0.3.8-tv-release.apk`（`25,562,414` 字节，`versionCode = 10`，`versionName = "0.3.8-tv"`，正式签名 `rwplayer-release.jks`，SHA-256：`D7BDD8ABFCCC9A7610B98B3945A6C2366D35960FD6F92EDAC729BBDF681C92AA`，内置 `NotoSansSC-Regular.otf` 兜底字体、`ass-media:0.6.0-rc01` 与自定义 `RwPgsSubtitleParser`）
+  - 内置 `arm64-v8a` / `armeabi-v7a` 双 ABI 最新 `libcore_proxy.so`（`2,934,120` / `1,828,780` 字节）
+- **v0.3.8-tv 大文件缓冲、外部播放冲突与 DV 稳定性修复**：
+  - **`core-proxy` 边收边吐（不增加上游夸克请求数）**：`chunk_pool.rs` 新增 `StreamingBuffer`（`Vec<Bytes>` + `Notify` 防丢唤醒），`scheduler.rs` 新增 `read_chunk_handle`、`server.rs` 实时吐出在途字节，整片收满校验通过后才写入 LRU 池；中途断流绝不污染缓存，也不在同一流内原地重发。
+  - **高码率缓冲调优**：`CoreProxyNative.POOL_HIGH_MB` 提至 `320 MB`；`PlayerActivity.HIGH_MEM_BUFFER_BYTES` 提至 `160 MB`，`DefaultLoadControl` 调整为 `20s / 45s / 1.5s / 4s`。
+  - **错误污染清理与截断修复**：`telemetry.rs` 新增 `clear_last_stream_error()` 并在新注册媒体时清理；`PlaybackOverlay.kt` 错误弹窗详情 `maxLines` 扩至 `8`。
+  - **切外部播放器释放硬解 & DV 兜底**：`openInExternalPlayer()` 先调用 `releasePlayerInstanceOnly()` 释放 ExoPlayer 与硬件解码器，返回后按回传进度（无有效回传则按切走前进度）重建恢复；`ERROR_CODE_DECODING_FAILED` 且为 DV 片源时自动切 `hdr10_only` 重试一次。
+  - **双 `DV` 徽章去重**：`formatShortCodecBadge` 对 `dvhe`/`dvh1`/`dolby-vision` 返回 `null`（统一由 `hdrBadge` 展示 `DV`），`PlayerOverlayState.badges` 增加 `.distinct()`。
+  - **验证**：`core-proxy` `cargo test` `15/15 passed`、`cargo ndk` 双 ABI release 编译成功、`android-tv` `testDebugUnitTest` `46/46 passed`、`lintDebug` 通过、`assembleRelease` `BUILD SUCCESSFUL`、`zipalign -c -P 16 4` 与 `apksigner verify` 通过（零 `x86`/`x86_64`/`libmpv`/`io.flutter`）。
+- **v0.3.7-tv 音轨/字幕选择修复与验证（Commit `c856731`）**：
   - **`auto` 音轨绕开系统语言回退**：在 `PlayerActivity` 新增 `SourceFirstTrackSelector` 继承 `DefaultTrackSelector`；当 `preferredAudioLang = "auto"` 且无手动 override 时，接管 `selectAudioTrack` 绕开 Media3 `AudioTrackInfo.compareTo` 的 `Util.getSystemLanguageCodes()` 中文匹配；通过 `pickAutoAudioTrackCandidate` 按 `trackKey` 合并硬件 `MediaCodec` 与 `FFmpeg` 双渲染器支持状态（避免 4K REMUX 首轨 TrueHD 英语原声被后面的 AC3 国语反杀，同轨双支持优先硬件），再按 `isDefault && hasMainOrNoRole` → `isDefault` → `hasMainOrNoRole` → 首轨决策；显式语言偏好通过 `audioPreferenceLanguages(...)` 补全语言码表。
   - **消除 `onCreate` 异步竞态与对齐字幕回退**：`SettingsRepository` / `UserLibraryRepository` 改为在 IO 线程加载完成后再启动 `initPlayer(...)`（`TvCapabilityProbe` 保持独立异步并发），避免首帧音轨/字幕偏好与目录字幕记忆失效；`onTracksChanged` 改为按字幕候选签名重算并受 `userSelectedSubtitle` 保护；`SubtitleMatcher` 在同源记忆未命中时不再跨源瞎选，自然回落到语言评分。
   - **验证**：`android-tv` `testDebugUnitTest` `45/45 passed`、`lintDebug` 通过、`assembleRelease` `BUILD SUCCESSFUL`、`zipalign -c -P 16 4` 与 `apksigner verify` 通过（零 `x86`/`x86_64`/`libmpv`/`io.flutter`）。
@@ -55,7 +62,7 @@
 ### Android TV 纯原生工程（`android-tv/`）
 | 领域 | 路径 | 职责 |
 | --- | --- | --- |
-| 构建与签名 | `settings.gradle.kts`、`build.gradle.kts`、`gradle.properties`、`app/build.gradle.kts` | `versionCode = 9` / `versionName = "0.3.7-tv"`；Gradle 9.5.0 / AGP 9.3.1 / Kotlin / Compose BOM / `tv-material` / `tv-foundation` / Media3 `1.11.2` / Jellyfin FFmpeg / `ass-media:0.6.0-rc01` / OkHttp / `com.google.zxing:core:3.5.3`（纯 Java）；读取 `key.properties` 正式签名 |
+| 构建与签名 | `settings.gradle.kts`、`build.gradle.kts`、`gradle.properties`、`app/build.gradle.kts` | `versionCode = 10` / `versionName = "0.3.8-tv"`；Gradle 9.5.0 / AGP 9.3.1 / Kotlin / Compose BOM / `tv-material` / `tv-foundation` / Media3 `1.11.2` / Jellyfin FFmpeg / `ass-media:0.6.0-rc01` / OkHttp / `com.google.zxing:core:3.5.3`（纯 Java）；读取 `key.properties` 正式签名 |
 | 清单与混淆 | `app/src/main/AndroidManifest.xml`、`app/proguard-rules.pro`、`app/src/main/res/xml/network_security_config.xml`、`app/src/main/res/values/themes.xml` | `LEANBACK_LAUNCHER`、`mediaPlayback` 前台服务、放行局域网明文 HTTP、`#FF11131B` 启动主题、R8 全量保活规则 |
 | 主入口与导航 | `app/src/main/kotlin/.../MainActivity.kt`、`.../ui/navigation/RwTvSidebar.kt` | 全站状态编排、离线缓存秒开与 30 分钟后台同步、`UserLibraryRepository` 进度回写、`ActivityResultContracts` 外部播放、10 项全功能侧边栏 + 在线指示灯 + 后台音乐胶囊 |
 | 全局焦点与视觉基元 | `.../ui/focus/RwTvFocusKit.kt`、`.../ui/components/{RwTvControls,RwMetaBadge,RwTvDesignSystem,QrCodeImage}.kt`、`.../ui/image/RwImageLoader.kt` | `TvRowTopology`、左右边界出口、`RwTvTextField`（原生 `EditText` 弹窗）、深底高对比 `RwMetaBadge`、矢量二维码、Coil 302 跨源净头拦截器与 Shimmer 骨架屏 |

@@ -126,6 +126,12 @@ impl TelemetryStore {
         }
     }
 
+    pub fn clear_last_stream_error(&self) {
+        if let Ok(mut g) = self.last_stream_error.write() {
+            g.clear();
+        }
+    }
+
     pub fn snapshot(&self) -> DiagnosticsSnapshot {
         let now = now_ms();
         let total = self.total_downloaded_bytes.load(Ordering::Relaxed);

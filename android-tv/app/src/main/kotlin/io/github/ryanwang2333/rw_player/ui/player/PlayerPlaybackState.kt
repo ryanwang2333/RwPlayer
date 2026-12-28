@@ -116,6 +116,7 @@ data class PlayerOverlayState(
     val badges: List<String>
         get() = listOfNotNull(resolutionBadge, videoCodecBadge, hdrBadge, subtitleBadge)
             .filter { it.isNotBlank() }
+            .distinct()
 
     val displayPositionMs: Long
         get() = (seekPreviewMs ?: positionMs).coerceAtLeast(0L)
@@ -382,7 +383,8 @@ fun formatShortCodecBadge(mimeOrCodecs: String?): String? {
         raw.contains("av01") || raw.contains("av1") -> "AV1"
         raw.contains("avc") || raw.contains("h264") -> "H.264"
         raw.contains("vp9") -> "VP9"
-        raw.contains("dolby-vision") || raw.contains("dvhe") || raw.contains("dvh1") -> "DV"
+        // dvhe/dvh1/dolby-vision 属于 HDR 格式标签，统一由 hdrBadge 展示 "DV"，避免右上角出现双 DV
+        raw.contains("dolby-vision") || raw.contains("dvhe") || raw.contains("dvh1") -> null
         else -> null
     }
 }

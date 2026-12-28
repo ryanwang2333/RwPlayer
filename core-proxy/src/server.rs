@@ -1,5 +1,6 @@
 //! 本地 127.0.0.1 HTTP Range 流媒体服务端（Axum）。
 
+use crate::cache::chunk_pool::ChunkHandle;
 use crate::cache::url_cache::UrlCache;
 use crate::config::RegisterMediaRequest;
 use crate::fetcher::scheduler::ChunkScheduler;
@@ -81,6 +82,7 @@ async fn handle_register(
     if token != state.session_token {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    state.telemetry.clear_last_stream_error();
     let media_id = state.url_cache.register(req).await;
     Json(serde_json::json!({ "media_id": media_id })).into_response()
 }
@@ -189,58 +191,100 @@ async fn stream_get_inner(
             start,
             end,
             chunk_size,
-            None::<(u64, Bytes)>,
+            None::<(u64, ChunkHandle)>,
         ),
         |(scheduler, telemetry, media_id, file_size, mut cursor, end, chunk_size, mut current_chunk)| async move {
-            if cursor > end {
-                return None;
-            }
+            loop {
+                if cursor > end {
+                    return None;
+                }
 
-            let chunk_index = cursor / chunk_size;
-            let chunk_bytes = match &current_chunk {
-                Some((idx, data)) if *idx == chunk_index => data.clone(),
-                _ => match scheduler.read_chunk(&media_id, chunk_index, file_size).await {
-                    Ok(bytes) => {
-                        current_chunk = Some((chunk_index, bytes.clone()));
-                        bytes
+                let chunk_index = cursor / chunk_size;
+                let needs_open = !matches!(&current_chunk, Some((idx, _)) if *idx == chunk_index);
+                if needs_open {
+                    match scheduler
+                        .read_chunk_handle(&media_id, chunk_index, file_size)
+                        .await
+                    {
+                        Ok(handle) => {
+                            current_chunk = Some((chunk_index, handle));
+                        }
+                        Err(e) => {
+                            let summary = format!(
+                                "chunk={chunk_index} cursor={cursor} end={end} size={file_size}: {e}"
+                            );
+                            telemetry.set_last_stream_error(summary);
+                            tracing::error!(media_id, chunk_index, error = %e, "stream read_chunk_handle failed");
+                            return Some((
+                                Err(std::io::Error::other(e.to_string())),
+                                (scheduler, telemetry, media_id, file_size, end + 1, end, chunk_size, None),
+                            ));
+                        }
                     }
-                    Err(e) => {
+                }
+
+                let chunk_base = chunk_index * chunk_size;
+                let offset_in_chunk = (cursor - chunk_base) as usize;
+                let remaining_in_req = (end - cursor + 1) as usize;
+                let max_take = remaining_in_req.min(STREAM_SLICE_BYTES);
+
+                let slice_res = match current_chunk.as_ref().map(|(_, h)| h) {
+                    Some(ChunkHandle::Ready(chunk_bytes)) => {
+                        let available = chunk_bytes.len().saturating_sub(offset_in_chunk);
+                        if available == 0 {
+                            Ok(None)
+                        } else {
+                            let take = available.min(max_take);
+                            Ok(Some(chunk_bytes.slice(offset_in_chunk..offset_in_chunk + take)))
+                        }
+                    }
+                    Some(ChunkHandle::Streaming(buf)) => {
+                        buf.read_at(offset_in_chunk, max_take).await
+                    }
+                    None => Ok(None),
+                };
+
+                match slice_res {
+                    Ok(Some(slice)) if !slice.is_empty() => {
+                        cursor += slice.len() as u64;
+                        return Some((
+                            Ok::<Bytes, std::io::Error>(slice),
+                            (scheduler, telemetry, media_id, file_size, cursor, end, chunk_size, current_chunk),
+                        ));
+                    }
+                    Ok(Some(_)) => continue,
+                    Ok(None) => {
+                        // 当前分片已完整吐完，推进到下一个分片边界（若仍未到 end 则继续循环）
+                        let next_chunk_base = (chunk_index + 1).saturating_mul(chunk_size);
+                        if cursor >= next_chunk_base {
+                            let summary = format!(
+                                "short_chunk chunk={chunk_index} off={offset_in_chunk} cursor={cursor} size={file_size}"
+                            );
+                            telemetry.set_last_stream_error(summary);
+                            return None;
+                        }
+                        if next_chunk_base <= end && cursor < file_size {
+                            let summary = format!(
+                                "short_chunk chunk={chunk_index} off={offset_in_chunk} cursor={cursor} size={file_size}"
+                            );
+                            telemetry.set_last_stream_error(summary);
+                            return None;
+                        }
+                        return None;
+                    }
+                    Err(msg) => {
                         let summary = format!(
-                            "chunk={chunk_index} cursor={cursor} end={end} size={file_size}: {e}"
+                            "chunk={chunk_index} cursor={cursor} end={end} size={file_size}: {msg}"
                         );
                         telemetry.set_last_stream_error(summary);
-                        tracing::error!(media_id, chunk_index, error = %e, "stream read_chunk failed");
+                        tracing::error!(media_id, chunk_index, error = %msg, "stream chunk failed mid-transfer");
                         return Some((
-                            Err(std::io::Error::other(e.to_string())),
+                            Err(std::io::Error::other(msg)),
                             (scheduler, telemetry, media_id, file_size, end + 1, end, chunk_size, None),
                         ));
                     }
-                },
-            };
-
-            let chunk_base = chunk_index * chunk_size;
-            let offset_in_chunk = (cursor - chunk_base) as usize;
-            let remaining_in_req = (end - cursor + 1) as usize;
-            let available_in_chunk = chunk_bytes.len().saturating_sub(offset_in_chunk);
-            if available_in_chunk == 0 {
-                let summary = format!(
-                    "short_chunk chunk={chunk_index} len={} off={offset_in_chunk} cursor={cursor} size={file_size}",
-                    chunk_bytes.len()
-                );
-                telemetry.set_last_stream_error(summary);
-                return None;
+                }
             }
-
-            let take = available_in_chunk
-                .min(remaining_in_req)
-                .min(STREAM_SLICE_BYTES);
-            let slice = chunk_bytes.slice(offset_in_chunk..offset_in_chunk + take);
-            cursor += take as u64;
-
-            Some((
-                Ok::<Bytes, std::io::Error>(slice),
-                (scheduler, telemetry, media_id, file_size, cursor, end, chunk_size, current_chunk),
-            ))
         },
     );
 

@@ -15,7 +15,7 @@ class Step1UnitTest {
     fun memoryTierLimitsMatchUpdatedDefaults() {
         assertEquals(128, CoreProxyNative.poolLimitMbForTier("low"))
         assertEquals(192, CoreProxyNative.poolLimitMbForTier("standard"))
-        assertEquals(256, CoreProxyNative.poolLimitMbForTier("high"))
+        assertEquals(320, CoreProxyNative.poolLimitMbForTier("high"))
 
         assertEquals(16L * 1024L * 1024L, CoreProxyNative.CHUNK_SIZE_BYTES)
         assertEquals(2, CoreProxyNative.prefetchConcurrencyForTier("low"))
@@ -24,7 +24,7 @@ class Step1UnitTest {
 
         assertEquals(64, PlayerActivity.resolveBufferMb("low"))
         assertEquals(96, PlayerActivity.resolveBufferMb("standard"))
-        assertEquals(128, PlayerActivity.resolveBufferMb("high"))
+        assertEquals(160, PlayerActivity.resolveBufferMb("high"))
 
         assertEquals(64, SubtitleAssController.cacheSizeMbForTier("low"))
         assertEquals(96, SubtitleAssController.cacheSizeMbForTier("standard"))

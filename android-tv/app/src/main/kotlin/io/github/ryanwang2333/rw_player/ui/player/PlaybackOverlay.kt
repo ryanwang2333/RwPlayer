@@ -513,7 +513,7 @@ fun PlaybackOverlay(
                             text = state.trackSupportSummary,
                             color = OvInkMuted,
                             fontSize = 12.sp,
-                            maxLines = 3,
+                            maxLines = 8,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

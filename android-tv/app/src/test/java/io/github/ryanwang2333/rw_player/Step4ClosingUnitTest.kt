@@ -284,6 +284,48 @@ class Step4ClosingUnitTest {
                 assActive = true,
             ),
         )
+        // Dolby Vision 解码失败优先切 HDR10 兼容模式重试一次
+        assertEquals(
+            "fallback_hdr10",
+            PlayerActivity.resolveErrorRetryAction(
+                errorCode = PlaybackException.ERROR_CODE_DECODING_FAILED,
+                ioRetryCount = 0,
+                assBypassed = false,
+                forceStandardMode = false,
+                assActive = true,
+                isDvDecodingError = true,
+                dvFallbackAttempted = false,
+                hdr10Only = false,
+            ),
+        )
+        // 已经尝试过 HDR10 回退则不再重复触发
+        assertEquals(
+            "bypass_ass",
+            PlayerActivity.resolveErrorRetryAction(
+                errorCode = PlaybackException.ERROR_CODE_DECODING_FAILED,
+                ioRetryCount = 0,
+                assBypassed = false,
+                forceStandardMode = false,
+                assActive = true,
+                isDvDecodingError = true,
+                dvFallbackAttempted = true,
+                hdr10Only = true,
+            ),
+        )
+    }
+
+    @Test
+    fun badgesDeduplicateAndAvoidDoubleDolbyVision() {
+        assertEquals(
+            null,
+            io.github.ryanwang2333.rw_player.ui.player.formatShortCodecBadge("dvhe.08.06"),
+        )
+        val state = io.github.ryanwang2333.rw_player.ui.player.PlayerOverlayState(
+            resolutionBadge = "4K",
+            videoCodecBadge = "DV",
+            hdrBadge = "DV",
+        )
+        assertEquals(listOf("4K", "DV"), state.badges)
     }
 
     @Test
