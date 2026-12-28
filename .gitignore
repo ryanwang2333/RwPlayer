@@ -43,3 +43,6 @@ tools/libmpv-win64/
 
 # Prebuilt Android native libs (rebuilt from core-proxy/)
 **/jniLibs/**/*.so
+
+# Local git worktrees (e.g. .worktrees/tv for feat/android-tv-native)
+.worktrees/
