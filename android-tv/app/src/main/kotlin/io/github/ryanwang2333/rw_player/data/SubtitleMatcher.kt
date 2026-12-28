@@ -192,24 +192,25 @@ object SubtitleMatcher {
             val sameSource = candidates.filter {
                 if (seriesPref.sourceType == "external") it.isExternal else !it.isExternal
             }
-            val pool = sameSource.ifEmpty { candidates }
-            var bestByPref: SubtitleTrackCandidate? = null
-            var bestPrefScore = 0
-            pool.forEachIndexed { idx, c ->
-                var s = 0
-                if (!seriesPref.title.isNullOrBlank() && c.label.equals(seriesPref.title, ignoreCase = true)) s += 6
-                if (!seriesPref.language.isNullOrBlank() && normalize(c.language) == normalize(seriesPref.language)) s += 4
-                val combined = normalize("${c.label} ${c.language} ${c.mimeType}")
-                for (kw in seriesPref.keywords) {
-                    if (combined.contains(normalize(kw))) s += 2
+            if (sameSource.isNotEmpty()) {
+                var bestByPref: SubtitleTrackCandidate? = null
+                var bestPrefScore = 0
+                sameSource.forEachIndexed { idx, c ->
+                    var s = 0
+                    if (!seriesPref.title.isNullOrBlank() && c.label.equals(seriesPref.title, ignoreCase = true)) s += 6
+                    if (!seriesPref.language.isNullOrBlank() && normalize(c.language) == normalize(seriesPref.language)) s += 4
+                    val combined = normalize("${c.label} ${c.language} ${c.mimeType}")
+                    for (kw in seriesPref.keywords) {
+                        if (combined.contains(normalize(kw))) s += 2
+                    }
+                    if (seriesPref.trackIndex == idx) s += 1
+                    if (s > bestPrefScore) {
+                        bestPrefScore = s
+                        bestByPref = c
+                    }
                 }
-                if (seriesPref.trackIndex == idx) s += 1
-                if (s > bestPrefScore) {
-                    bestPrefScore = s
-                    bestByPref = c
-                }
+                bestByPref?.let { return it.id }
             }
-            bestByPref?.let { return it.id }
         }
 
         return when (preferredLang.lowercase(Locale.US)) {

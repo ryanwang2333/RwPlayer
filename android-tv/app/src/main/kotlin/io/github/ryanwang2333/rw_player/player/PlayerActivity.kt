@@ -48,9 +48,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.trackselection.MappingTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
@@ -235,6 +238,148 @@ class PlayerActivity : ComponentActivity() {
             !isIoPlaybackError(errorCode) && !assBypassed && !forceStandardMode && assActive -> "bypass_ass"
             else -> "show_error"
         }
+
+        /**
+         * 音轨候选信息（纯 JVM 可测），用于在 `preferred_audio_lang = "auto"` 时
+         * 绕开 Media3 `DefaultTrackSelector` 的系统语言回退，严格跟随片源默认/首条音轨。
+         */
+        data class AudioTrackCandidate(
+            val trackKey: String,
+            val order: Int,
+            val rendererIndex: Int,
+            val groupIndex: Int,
+            val trackIndex: Int,
+            val isSupported: Boolean,
+            val isDefault: Boolean,
+            val hasMainOrNoRole: Boolean,
+            val language: String = "",
+        )
+
+        /**
+         * 与桌面端 `MpvKitBackend._alangForPreference` 对齐的音轨偏好语言列表。
+         * `"auto"` 返回空列表，由 [SourceFirstTrackSelector] 按片源顺序选轨而不匹配系统语言。
+         */
+        fun audioPreferenceLanguages(preferredAudioLang: String): List<String> =
+            when (preferredAudioLang.trim().lowercase(Locale.US)) {
+                "zh" -> listOf("zh", "zh-Hans", "zh-CN", "zh-Hant", "zh-TW", "cmn", "yue")
+                "en" -> listOf("en", "eng")
+                "ja" -> listOf("ja", "jpn")
+                else -> emptyList()
+            }
+
+        /**
+         * 纯 JVM 可测：从多渲染器汇总的音轨候选中选出“跟随片源”的最佳音轨。
+         * 1. 先按 `trackKey` 合并同一条音轨在不同渲染器（如 MediaCodec 与 FFmpeg 软解）上的状态，
+         *    确保某条原声轨（如 TrueHD/DTS）只要任一渲染器可解就保留可解态，且同轨优先较靠前渲染器（硬件优先）；
+         * 2. 按 `order`（MKV track ID 数字序或首次出现序）排序，完全不依赖系统 Locale；
+         * 3. 优先级：可解池（空则退回全池）内 `isDefault && hasMainOrNoRole` → `isDefault` → `hasMainOrNoRole` → 首轨。
+         */
+        fun pickAutoAudioTrackCandidate(candidates: List<AudioTrackCandidate>): AudioTrackCandidate? {
+            if (candidates.isEmpty()) return null
+            val merged = LinkedHashMap<String, AudioTrackCandidate>()
+            for (c in candidates) {
+                val existing = merged[c.trackKey]
+                if (existing == null) {
+                    merged[c.trackKey] = c
+                } else {
+                    val preferNew = when {
+                        c.isSupported && !existing.isSupported -> true
+                        c.isSupported == existing.isSupported && c.rendererIndex < existing.rendererIndex -> true
+                        else -> false
+                    }
+                    if (preferNew) {
+                        merged[c.trackKey] = c.copy(order = minOf(existing.order, c.order))
+                    } else if (c.order < existing.order) {
+                        merged[c.trackKey] = existing.copy(order = c.order)
+                    }
+                }
+            }
+            val ordered = merged.values.sortedWith(
+                compareBy<AudioTrackCandidate> { it.order }
+                    .thenBy { it.groupIndex }
+                    .thenBy { it.trackIndex },
+            )
+            val pool = ordered.filter { it.isSupported }.ifEmpty { ordered }
+            return pool.firstOrNull { it.isDefault && it.hasMainOrNoRole }
+                ?: pool.firstOrNull { it.isDefault }
+                ?: pool.firstOrNull { it.hasMainOrNoRole }
+                ?: pool.firstOrNull()
+        }
+    }
+
+    /**
+     * 自定义音轨选择器：
+     * - 当用户显式设置音轨语言（`zh` / `en` / `ja`）时，沿用 Media3 默认评分逻辑；
+     * - 当用户保持 `"auto"`（跟随片源）且未手动 override 时，接管 `selectAudioTrack`，
+     *   避免 Media3 `AudioTrackInfo.compareTo` 回退到 `Util.getSystemLanguageCodes()`
+     *   在中文电视上把外国电影误切到中文配音轨。
+     */
+    private class SourceFirstTrackSelector(context: android.content.Context) : DefaultTrackSelector(context) {
+        override fun selectAudioTrack(
+            mappedTrackInfo: MappingTrackSelector.MappedTrackInfo,
+            rendererFormatSupports: Array<Array<IntArray>>,
+            rendererMixedMimeTypeAdaptationSupports: IntArray,
+            params: Parameters,
+        ): android.util.Pair<ExoTrackSelection.Definition, Int>? {
+            if (params.preferredAudioLanguages.isNotEmpty()) {
+                return super.selectAudioTrack(
+                    mappedTrackInfo,
+                    rendererFormatSupports,
+                    rendererMixedMimeTypeAdaptationSupports,
+                    params,
+                )
+            }
+            val candidates = mutableListOf<AudioTrackCandidate>()
+            var fallbackOrder = 0
+            for (r in 0 until mappedTrackInfo.rendererCount) {
+                if (mappedTrackInfo.getRendererType(r) != C.TRACK_TYPE_AUDIO) continue
+                val groups = mappedTrackInfo.getTrackGroups(r)
+                for (g in 0 until groups.length) {
+                    val group = groups.get(g)
+                    for (t in 0 until group.length) {
+                        val fmt = group.getFormat(t)
+                        val rawId = fmt.id?.trim().orEmpty()
+                        val trackKey = if (rawId.isNotEmpty()) {
+                            "id:$rawId"
+                        } else {
+                            "meta:${fmt.language.orEmpty()}|${fmt.sampleMimeType.orEmpty()}|${fmt.channelCount}|${fmt.sampleRate}|${fmt.label.orEmpty()}|$g|$t"
+                        }
+                        val order = rawId.toIntOrNull() ?: (100_000 + fallbackOrder++)
+                        val isSupported = RendererCapabilities.isFormatSupported(
+                            rendererFormatSupports[r][g][t],
+                            /* allowExceedsCapabilities= */ false,
+                        )
+                        val isDefault = (fmt.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0
+                        val hasMainOrNoRole = fmt.roleFlags == 0 || (fmt.roleFlags and C.ROLE_FLAG_MAIN) != 0
+                        candidates.add(
+                            AudioTrackCandidate(
+                                trackKey = trackKey,
+                                order = order,
+                                rendererIndex = r,
+                                groupIndex = g,
+                                trackIndex = t,
+                                isSupported = isSupported,
+                                isDefault = isDefault,
+                                hasMainOrNoRole = hasMainOrNoRole,
+                                language = fmt.language.orEmpty(),
+                            ),
+                        )
+                    }
+                }
+            }
+            val picked = pickAutoAudioTrackCandidate(candidates)
+                ?: return super.selectAudioTrack(
+                    mappedTrackInfo,
+                    rendererFormatSupports,
+                    rendererMixedMimeTypeAdaptationSupports,
+                    params,
+                )
+            val pickedGroup = mappedTrackInfo.getTrackGroups(picked.rendererIndex).get(picked.groupIndex)
+            return android.util.Pair.create(
+                ExoTrackSelection.Definition(pickedGroup, picked.trackIndex),
+                picked.rendererIndex,
+            )
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -293,7 +438,8 @@ class PlayerActivity : ComponentActivity() {
     private var currentSubSampleMime: String = ""
     private var currentSubCodecs: String = ""
     private var currentSubLabel: String = ""
-    private var autoTracksAppliedForCurrentMedia: Boolean = false
+    private var lastEvaluatedSubtitleSignature: String = ""
+    private var userSelectedSubtitle: Boolean = false
     private var autoNextCountdownJob: Job? = null
     private var statsPollJob: Job? = null
 
@@ -407,31 +553,6 @@ class PlayerActivity : ComponentActivity() {
             registerBackCallback()
             PlayerBridge.registerActivePlayer(closeAction)
 
-            // 后台异步加载设备探测、加密配置与个人记录（避免主线程阻塞冷启动）
-            activityScope.launch {
-                val (probe, loadedSettings, libRepo) = withContext(Dispatchers.IO) {
-                    val p = runCatching { TvCapabilityProbe.probe(this@PlayerActivity) }.getOrDefault(emptyMap())
-                    val s = runCatching { SettingsRepository(this@PlayerActivity).load() }.getOrNull()
-                    val repo = runCatching { UserLibraryRepository(this@PlayerActivity) }.getOrNull()
-                    Triple(p, s, repo)
-                }
-                dvP5Supported = runCatching {
-                    val hdrs = probe["hdrTypes"] as? List<*>
-                    probe["dvSupportsP5"] == true && hdrs?.contains("dolby_vision") == true
-                }.getOrDefault(false)
-                settingsSnapshot = loadedSettings
-                userLibraryRepo = libRepo
-                if (playlistEntries.size > 1 && openListClient == null) {
-                    val client = OpenListClient()
-                    openListClient = client
-                    proxyCoordinator = ProxySessionCoordinator(client)
-                }
-                loadedSettings?.let { s ->
-                    applyAspectRatioMode(s.aspectRatioMode)
-                    applySubtitleScale(s.subtitleScale)
-                }
-            }
-
             if (mediaUrl.isEmpty()) {
                 currentErrorCode = "EMPTY_URL"
                 currentErrorMessage = "播放地址为空，请返回重新选择片源"
@@ -447,8 +568,40 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
 
-            initPlayer(forceStandardMode = false, resumePositionMs = startPositionMs)
-            scheduleHudAutoHide()
+            // 独立异步探测硬件 HDR/DV 能力，不阻塞起播
+            activityScope.launch {
+                val probe = withContext(Dispatchers.IO) {
+                    runCatching { TvCapabilityProbe.probe(this@PlayerActivity) }.getOrDefault(emptyMap())
+                }
+                dvP5Supported = runCatching {
+                    val hdrs = probe["hdrTypes"] as? List<*>
+                    probe["dvSupportsP5"] == true && hdrs?.contains("dolby_vision") == true
+                }.getOrDefault(false)
+            }
+
+            // 在 IO 线程读取加密配置与个人字幕记忆后再启动播放器，
+            // 既避免主线程 Keystore 阻塞，又消除冷启动音轨/字幕偏好失效竞态。
+            activityScope.launch {
+                val (loadedSettings, libRepo) = withContext(Dispatchers.IO) {
+                    val s = runCatching { SettingsRepository(this@PlayerActivity).load() }.getOrNull()
+                    val repo = runCatching { UserLibraryRepository(this@PlayerActivity) }.getOrNull()
+                    s to repo
+                }
+                if (hasClosed || isFinishing || isDestroyed) return@launch
+                settingsSnapshot = loadedSettings
+                userLibraryRepo = libRepo
+                if (playlistEntries.size > 1 && openListClient == null) {
+                    val client = OpenListClient()
+                    openListClient = client
+                    proxyCoordinator = ProxySessionCoordinator(client)
+                }
+                loadedSettings?.let { s ->
+                    applyAspectRatioMode(s.aspectRatioMode)
+                    applySubtitleScale(s.subtitleScale)
+                }
+                initPlayer(forceStandardMode = false, resumePositionMs = startPositionMs)
+                scheduleHudAutoHide()
+            }
         } catch (t: Throwable) {
             val topFrame = t.stackTrace.firstOrNull()
                 ?.let { "${it.className}.${it.methodName}:${it.lineNumber}" }.orEmpty()
@@ -903,7 +1056,8 @@ class PlayerActivity : ComponentActivity() {
         currentSubSampleMime = ""
         currentSubCodecs = ""
         currentSubLabel = ""
-        autoTracksAppliedForCurrentMedia = false
+        lastEvaluatedSubtitleSignature = ""
+        userSelectedSubtitle = false
 
         val hadExistingPlayer = exoPlayer != null
         exoPlayer?.let { old ->
@@ -960,16 +1114,15 @@ class PlayerActivity : ComponentActivity() {
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
-        val trackSelectorBuilder = DefaultTrackSelector(this).buildUponParameters()
+        val trackSelector = SourceFirstTrackSelector(this)
+        val trackSelectorBuilder = trackSelector.buildUponParameters()
             .setExceedRendererCapabilitiesIfNecessary(true)
             .setExceedVideoConstraintsIfNecessary(true)
-        val prefAudio = settingsSnapshot?.preferredAudioLang.orEmpty()
-        if (prefAudio in listOf("zh", "en", "ja")) {
-            trackSelectorBuilder.setPreferredAudioLanguage(prefAudio)
+        val prefAudioLangs = audioPreferenceLanguages(settingsSnapshot?.preferredAudioLang.orEmpty())
+        if (prefAudioLangs.isNotEmpty()) {
+            trackSelectorBuilder.setPreferredAudioLanguages(*prefAudioLangs.toTypedArray())
         }
-        val trackSelector = DefaultTrackSelector(this).apply {
-            parameters = trackSelectorBuilder.build()
-        }
+        trackSelector.parameters = trackSelectorBuilder.build()
 
         val hdr10Only = hdrMode == "hdr10_only"
         val renderersFactory = controller.createRenderersFactory(this, hdr10Only = hdr10Only)
@@ -1056,9 +1209,12 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onTracksChanged(tracks: Tracks) {
                 rebuildTrackOptions(tracks)
-                if (!autoTracksAppliedForCurrentMedia) {
-                    autoTracksAppliedForCurrentMedia = true
-                    applySmartSubtitleSelection(player)
+                if (!userSelectedSubtitle && subtitleCandidatesById.isNotEmpty()) {
+                    val sig = buildSubtitleSignature()
+                    if (sig != lastEvaluatedSubtitleSignature) {
+                        lastEvaluatedSubtitleSignature = sig
+                        applySmartSubtitleSelection(player)
+                    }
                 }
                 updateTrackMetadata(player)
             }
@@ -1281,6 +1437,13 @@ class PlayerActivity : ComponentActivity() {
 
         mainHandler.postDelayed(progressTickRunnable, PROGRESS_INTERVAL_MS)
     }
+
+    private fun buildSubtitleSignature(): String =
+        subtitleCandidatesById.values
+            .sortedBy { it.id }
+            .joinToString(";;") { c ->
+                "${c.id}|${c.language}|${c.label}|${c.mimeType}|${c.isExternal}|${c.isForced}|${c.isHearingImpaired}"
+            }
 
     private fun applySmartSubtitleSelection(player: ExoPlayer) {
         val candidates = subtitleCandidatesById.values.toList()
@@ -1588,6 +1751,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun selectSubtitleTrack(id: String) {
         val player = exoPlayer ?: return
+        userSelectedSubtitle = true
         val allCandidates = subtitleCandidatesById.values.toList()
         if (id == "off") {
             player.trackSelectionParameters = player.trackSelectionParameters

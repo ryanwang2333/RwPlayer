@@ -350,4 +350,69 @@ class Step4ClosingUnitTest {
             ),
         )
     }
+
+    @Test
+    fun autoAudioSelectorPrefersSourceTrackOverSystemLocaleAndHandlesDualRenderers() {
+        // auto 返回空列表以走 SourceFirstTrackSelector，显式语言覆盖完整标签
+        assertTrue(PlayerActivity.audioPreferenceLanguages("auto").isEmpty())
+        assertTrue(PlayerActivity.audioPreferenceLanguages("zh").contains("zh"))
+        assertTrue(PlayerActivity.audioPreferenceLanguages("zh").contains("cmn"))
+        assertTrue(PlayerActivity.audioPreferenceLanguages("en").contains("en"))
+        assertTrue(PlayerActivity.audioPreferenceLanguages("ja").contains("ja"))
+
+        // 1) 外国电影双音轨均无 default：必须选片源第 1 轨英语，不被中文配音抢走
+        val foreignMovie = listOf(
+            PlayerActivity.Companion.AudioTrackCandidate("id:2", 2, 0, 0, 0, isSupported = true, isDefault = false, hasMainOrNoRole = true, language = "eng"),
+            PlayerActivity.Companion.AudioTrackCandidate("id:3", 3, 0, 1, 0, isSupported = true, isDefault = false, hasMainOrNoRole = true, language = "chi"),
+        )
+        assertEquals("id:2", PlayerActivity.pickAutoAudioTrackCandidate(foreignMovie)?.trackKey)
+
+        // 2) 片源明确将第 2 轨英语设为 default：尊重 default 标记
+        val defaultOnSecond = listOf(
+            PlayerActivity.Companion.AudioTrackCandidate("id:2", 2, 0, 0, 0, isSupported = true, isDefault = false, hasMainOrNoRole = true, language = "chi"),
+            PlayerActivity.Companion.AudioTrackCandidate("id:3", 3, 0, 1, 0, isSupported = true, isDefault = true, hasMainOrNoRole = true, language = "eng"),
+        )
+        assertEquals("id:3", PlayerActivity.pickAutoAudioTrackCandidate(defaultOnSecond)?.trackKey)
+
+        // 3) 4K REMUX 双渲染器：TrueHD 英语仅 FFmpeg(r=1) 可解，AC3 国语硬件(r=0)可解
+        //    合并逻辑轨后必须选片源首轨 TrueHD 英语（r=1），不能被排在后面的 AC3 国语反杀
+        val remuxDualRenderer = listOf(
+            PlayerActivity.Companion.AudioTrackCandidate("id:2", 2, 0, 0, 0, isSupported = false, isDefault = false, hasMainOrNoRole = true, language = "eng"),
+            PlayerActivity.Companion.AudioTrackCandidate("id:3", 3, 0, 1, 0, isSupported = true, isDefault = false, hasMainOrNoRole = true, language = "chi"),
+            PlayerActivity.Companion.AudioTrackCandidate("id:2", 2, 1, 0, 0, isSupported = true, isDefault = false, hasMainOrNoRole = true, language = "eng"),
+            PlayerActivity.Companion.AudioTrackCandidate("id:3", 3, 1, 1, 0, isSupported = true, isDefault = false, hasMainOrNoRole = true, language = "chi"),
+        )
+        val pickedRemux = PlayerActivity.pickAutoAudioTrackCandidate(remuxDualRenderer)
+        assertEquals("id:2", pickedRemux?.trackKey)
+        assertEquals(1, pickedRemux?.rendererIndex)
+
+        // 4) 同轨双渲染器都支持时优先较靠前渲染器（硬件优先）
+        val bothSupportFirst = listOf(
+            PlayerActivity.Companion.AudioTrackCandidate("id:2", 2, 1, 0, 0, isSupported = true, isDefault = false, hasMainOrNoRole = true, language = "eng"),
+            PlayerActivity.Companion.AudioTrackCandidate("id:2", 2, 0, 0, 0, isSupported = true, isDefault = false, hasMainOrNoRole = true, language = "eng"),
+        )
+        assertEquals(0, PlayerActivity.pickAutoAudioTrackCandidate(bothSupportFirst)?.rendererIndex)
+
+        // 5) 跳过非主角色评论轨，优先主音轨
+        val commentaryFirst = listOf(
+            PlayerActivity.Companion.AudioTrackCandidate("id:2", 2, 0, 0, 0, isSupported = true, isDefault = false, hasMainOrNoRole = false, language = "eng"),
+            PlayerActivity.Companion.AudioTrackCandidate("id:3", 3, 0, 1, 0, isSupported = true, isDefault = false, hasMainOrNoRole = true, language = "eng"),
+        )
+        assertEquals("id:3", PlayerActivity.pickAutoAudioTrackCandidate(commentaryFirst)?.trackKey)
+    }
+
+    @Test
+    fun subtitleMatcherFallsBackToLanguageScoringWhenPrefSourceMissing() {
+        val embeddedOnly = listOf(
+            SubtitleTrackCandidate(id = "e0", language = "en", label = "English", mimeType = "application/x-subrip", isExternal = false),
+            SubtitleTrackCandidate(id = "e1", language = "zh-Hans", label = "简体中文", mimeType = "application/x-subrip", isExternal = false),
+        )
+        // 记忆为外挂字幕但当前片源只有内嵌字幕时，回落到语言打分选中简体中文（而非跨源误命中第 0 轨）
+        val picked = SubtitleMatcher.pickBestSubtitleId(
+            candidates = embeddedOnly,
+            preferredLang = "zh",
+            seriesPref = SeriesSubtitlePref(sourceType = "external", title = "old.srt", trackIndex = 0),
+        )
+        assertEquals("e1", picked)
+    }
 }

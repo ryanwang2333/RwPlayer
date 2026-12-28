@@ -58,8 +58,8 @@ android {
         applicationId = "io.github.ryanwang2333.rw_player"
         minSdk = 24
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.3.6-tv"
+        versionCode = 9
+        versionName = "0.3.7-tv"
 
         ndk {
             // 严格仅保留双 ABI，严禁混入 x86 / x86_64
