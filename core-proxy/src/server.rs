@@ -177,11 +177,21 @@ async fn stream_get_inner(
 
     let content_length = end - start + 1;
     let scheduler = Arc::clone(&state.scheduler);
+    let telemetry = Arc::clone(&state.telemetry);
     let chunk_size = scheduler.chunk_size();
 
     let body_stream = stream::unfold(
-        (scheduler, media_id, file_size, start, end, chunk_size, None::<(u64, Bytes)>),
-        |(scheduler, media_id, file_size, mut cursor, end, chunk_size, mut current_chunk)| async move {
+        (
+            scheduler,
+            telemetry,
+            media_id,
+            file_size,
+            start,
+            end,
+            chunk_size,
+            None::<(u64, Bytes)>,
+        ),
+        |(scheduler, telemetry, media_id, file_size, mut cursor, end, chunk_size, mut current_chunk)| async move {
             if cursor > end {
                 return None;
             }
@@ -195,10 +205,14 @@ async fn stream_get_inner(
                         bytes
                     }
                     Err(e) => {
+                        let summary = format!(
+                            "chunk={chunk_index} cursor={cursor} end={end} size={file_size}: {e}"
+                        );
+                        telemetry.set_last_stream_error(summary);
                         tracing::error!(media_id, chunk_index, error = %e, "stream read_chunk failed");
                         return Some((
                             Err(std::io::Error::other(e.to_string())),
-                            (scheduler, media_id, file_size, end + 1, end, chunk_size, None),
+                            (scheduler, telemetry, media_id, file_size, end + 1, end, chunk_size, None),
                         ));
                     }
                 },
@@ -209,6 +223,11 @@ async fn stream_get_inner(
             let remaining_in_req = (end - cursor + 1) as usize;
             let available_in_chunk = chunk_bytes.len().saturating_sub(offset_in_chunk);
             if available_in_chunk == 0 {
+                let summary = format!(
+                    "short_chunk chunk={chunk_index} len={} off={offset_in_chunk} cursor={cursor} size={file_size}",
+                    chunk_bytes.len()
+                );
+                telemetry.set_last_stream_error(summary);
                 return None;
             }
 
@@ -220,7 +239,7 @@ async fn stream_get_inner(
 
             Some((
                 Ok::<Bytes, std::io::Error>(slice),
-                (scheduler, media_id, file_size, cursor, end, chunk_size, current_chunk),
+                (scheduler, telemetry, media_id, file_size, cursor, end, chunk_size, current_chunk),
             ))
         },
     );

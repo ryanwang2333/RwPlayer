@@ -20,6 +20,7 @@ pub struct DiagnosticsSnapshot {
     pub url_cache_ttl_secs: i64,
     pub url_refresh_count: u32,
     pub eof_tail_split_active: bool,
+    pub last_stream_error: String,
 }
 
 pub struct TelemetryStore {
@@ -39,6 +40,7 @@ pub struct TelemetryStore {
     url_expires_epoch_secs: AtomicI64,
     url_refresh_count: AtomicU32,
     eof_tail_split_active: AtomicBool,
+    last_stream_error: RwLock<String>,
 }
 
 impl Default for TelemetryStore {
@@ -66,6 +68,7 @@ impl TelemetryStore {
             url_expires_epoch_secs: AtomicI64::new(0),
             url_refresh_count: AtomicU32::new(0),
             eof_tail_split_active: AtomicBool::new(false),
+            last_stream_error: RwLock::new(String::new()),
         }
     }
 
@@ -117,6 +120,12 @@ impl TelemetryStore {
         self.eof_tail_split_active.store(active, Ordering::Relaxed);
     }
 
+    pub fn set_last_stream_error(&self, msg: String) {
+        if let Ok(mut g) = self.last_stream_error.write() {
+            *g = msg;
+        }
+    }
+
     pub fn snapshot(&self) -> DiagnosticsSnapshot {
         let now = now_ms();
         let total = self.total_downloaded_bytes.load(Ordering::Relaxed);
@@ -160,6 +169,11 @@ impl TelemetryStore {
             url_cache_ttl_secs: ttl,
             url_refresh_count: self.url_refresh_count.load(Ordering::Relaxed),
             eof_tail_split_active: self.eof_tail_split_active.load(Ordering::Relaxed),
+            last_stream_error: self
+                .last_stream_error
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_default(),
         }
     }
 }

@@ -393,6 +393,7 @@ fun SearchScreen(
                                             DesktopPosterCard(
                                                 item = item,
                                                 posterUrl = catalog.resolveImageUrl(item.poster),
+                                                backdropUrl = catalog.resolveImageUrl(item.backdrop ?: item.poster),
                                                 imageLoader = imageLoader,
                                                 authToken = authToken,
                                                 authOriginUrl = catalog.catalogUrl,

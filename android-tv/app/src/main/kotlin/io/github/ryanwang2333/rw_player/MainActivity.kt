@@ -390,6 +390,7 @@ private fun RwTvAppShell(
     var busy by remember { mutableStateOf(false) }
     var contentFocusSignal by remember { mutableIntStateOf(0) }
     var detailCloseSignal by remember { mutableIntStateOf(0) }
+    var exitHintFocusRestoreSignal by remember { mutableIntStateOf(0) }
     var sidebarReturnRequester by remember { mutableStateOf<FocusRequester?>(null) }
 
     val sidebarRequesters = remember { TvNavTab.entries.associateWith { FocusRequester() } }
@@ -789,6 +790,7 @@ private fun RwTvAppShell(
             else -> when (exitTracker.onBackPressed(SystemClock.elapsedRealtime())) {
                 DoubleBackExitTracker.Result.SHOW_PROMPT -> {
                     displayHint("再按一次返回键退出 RwPlayer", exitTracker.windowMs)
+                    exitHintFocusRestoreSignal++
                 }
                 DoubleBackExitTracker.Result.EXIT -> {
                     hideHintJob?.cancel()
@@ -888,6 +890,7 @@ private fun RwTvAppShell(
                                 isSyncing = busy,
                                 focusSignal = contentFocusSignal,
                                 detailCloseSignal = detailCloseSignal,
+                                restoreFocusSignal = exitHintFocusRestoreSignal,
                                 onExitLeft = { req -> focusSidebarCurrent(req) },
                                 onQuickPlay = { item ->
                                     if (item.isMovie && !item.filePath.isNullOrBlank()) {

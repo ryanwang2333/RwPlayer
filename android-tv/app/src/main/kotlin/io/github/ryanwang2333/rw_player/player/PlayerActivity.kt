@@ -1050,10 +1050,16 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onPlayerError(error: PlaybackException) {
                 val rootCause = generateSequence<Throwable>(error) { it.cause }.lastOrNull()
+                val topFrames = (rootCause ?: error).stackTrace
+                    .take(2)
+                    .joinToString(" <- ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
                 val detail = buildString {
                     append(error.message ?: error.errorCodeName)
                     if (rootCause != null && rootCause !== error) {
                         append(" · ${rootCause.javaClass.simpleName}: ${rootCause.message.orEmpty()}")
+                    }
+                    if (topFrames.isNotBlank()) {
+                        append("\n@ $topFrames")
                     }
                 }
                 Log.e(TAG, "onPlayerError code=${error.errorCodeName}: $detail", error)
@@ -1389,7 +1395,23 @@ class PlayerActivity : ComponentActivity() {
                 C.TRACK_TYPE_AUDIO -> audioCount += group.length
             }
         }
-        return "轨道探测：视频轨 $videoCount（硬/软解支持 $supportedVideo） · 音轨 $audioCount · ASS绕过=$assBypassed · IO重试=$ioRetryCount"
+        val proxyErr = runCatching {
+            val raw = CoreProxyNative.getDiagnosticsJson()
+            val obj = JSONObject(raw)
+            val lastErr = obj.optString("last_stream_error").trim()
+            val host = obj.optString("active_host").trim()
+            val chunks = obj.optInt("cached_chunks", 0)
+            buildString {
+                if (lastErr.isNotEmpty()) {
+                    append("\n代理错误：$lastErr")
+                } else {
+                    append("\n代理无报错")
+                }
+                if (host.isNotEmpty()) append(" · $host")
+                append(" · 分片=$chunks")
+            }
+        }.getOrDefault("")
+        return "v0.3.3-tv · 档位=$memoryTier · 视频轨 $videoCount（支持 $supportedVideo） · 音轨 $audioCount · ASS绕过=$assBypassed · IO重试=$ioRetryCount$proxyErr"
     }
 
     private fun selectAudioTrack(id: String) {

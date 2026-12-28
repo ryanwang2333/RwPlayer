@@ -35,6 +35,10 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import io.github.ryanwang2333.rw_player.ui.theme.RwTvColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -189,6 +193,162 @@ object RwImageLoader {
         return a.scheme.equals(b.scheme, true) &&
             a.host.equals(b.host, true) &&
             pa == pb
+    }
+
+    private const val MAX_PREFETCH_CONCURRENCY = 2
+    private const val PREFETCH_FAILURE_COOLDOWN_MS = 30_000L
+
+    private data class BackdropPrefetchTask(
+        val appContext: Context,
+        val url: String,
+        val imageLoader: ImageLoader,
+        val bearerToken: String?,
+        val authOriginUrl: String?,
+    )
+
+    private val prefetchLock = Any()
+    private val prefetchQueue = ArrayDeque<BackdropPrefetchTask>()
+    private val prefetchQueuedUrls = HashSet<String>()
+    private val prefetchedBackdropUrls = LinkedHashSet<String>()
+    private val prefetchFailedUntil = HashMap<String, Long>()
+    private var activePrefetchWorkers = 0
+    private val prefetchScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO,
+    )
+
+    /**
+     * 1:1 移植 Windows 端 `PosterCache.prefetchUrls` 双层有界预取队列：
+     * - 最大并发 2 路，后台静默拉取当前分类全部影片 `backdrop` 到磁盘与内存缓存，不抢前台海报带宽；
+     * - `prioritize = true` 时立即插队到队列头部（用于遥控器聚焦当前卡片时的即时预热）；
+     * - 自带去重与失败 30 秒冷却，防止重复请求刷爆网络。
+     */
+    fun prefetchBackdrops(
+        context: Context,
+        urls: List<String>,
+        imageLoader: ImageLoader,
+        bearerToken: String? = null,
+        authOriginUrl: String? = null,
+        prioritize: Boolean = false,
+    ) {
+        if (urls.isEmpty()) return
+        val appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+        val ordered = if (prioritize) urls.asReversed() else urls
+
+        synchronized(prefetchLock) {
+            for (raw in ordered) {
+                val cleanUrl = raw.trim()
+                if (cleanUrl.isEmpty()) continue
+                if (cleanUrl in prefetchedBackdropUrls) continue
+                val cooldown = prefetchFailedUntil[cleanUrl] ?: 0L
+                if (now < cooldown) continue
+
+                if (cleanUrl in prefetchQueuedUrls) {
+                    if (prioritize) {
+                        val existing = prefetchQueue.firstOrNull { it.url == cleanUrl }
+                        if (existing != null) {
+                            prefetchQueue.remove(existing)
+                            prefetchQueue.addFirst(existing)
+                        }
+                    }
+                    continue
+                }
+
+                val task = BackdropPrefetchTask(
+                    appContext = appCtx,
+                    url = cleanUrl,
+                    imageLoader = imageLoader,
+                    bearerToken = bearerToken,
+                    authOriginUrl = authOriginUrl,
+                )
+                prefetchQueuedUrls.add(cleanUrl)
+                if (prioritize) {
+                    prefetchQueue.addFirst(task)
+                } else {
+                    prefetchQueue.addLast(task)
+                }
+            }
+            pumpPrefetchWorkersLocked()
+        }
+    }
+
+    /** 单条背景图预取便捷入口（用于焦点即时插队）。 */
+    fun prefetchBackdrop(
+        context: Context,
+        url: String?,
+        imageLoader: ImageLoader,
+        bearerToken: String? = null,
+        authOriginUrl: String? = null,
+        prioritize: Boolean = true,
+    ) {
+        val cleanUrl = url?.trim().orEmpty()
+        if (cleanUrl.isEmpty()) return
+        prefetchBackdrops(
+            context = context,
+            urls = listOf(cleanUrl),
+            imageLoader = imageLoader,
+            bearerToken = bearerToken,
+            authOriginUrl = authOriginUrl,
+            prioritize = prioritize,
+        )
+    }
+
+    private fun pumpPrefetchWorkersLocked() {
+        while (activePrefetchWorkers < MAX_PREFETCH_CONCURRENCY && prefetchQueue.isNotEmpty()) {
+            activePrefetchWorkers++
+            prefetchScope.launch { runPrefetchWorker() }
+        }
+    }
+
+    private suspend fun runPrefetchWorker() {
+        try {
+            while (true) {
+                val task = synchronized(prefetchLock) {
+                    val next = prefetchQueue.removeFirstOrNull()
+                    if (next != null) {
+                        prefetchQueuedUrls.remove(next.url)
+                    }
+                    next
+                } ?: break
+
+                val quota = currentQuota
+                val req = buildSizedRequest(
+                    context = task.appContext,
+                    url = task.url,
+                    widthPx = quota.backdropWidthPx,
+                    heightPx = quota.backdropHeightPx,
+                    bearerToken = task.bearerToken,
+                    authOriginUrl = task.authOriginUrl,
+                )
+                val ok = runCatching {
+                    val result = task.imageLoader.execute(req)
+                    result.drawable != null
+                }.getOrDefault(false)
+
+                synchronized(prefetchLock) {
+                    if (ok) {
+                        prefetchedBackdropUrls.add(task.url)
+                        prefetchFailedUntil.remove(task.url)
+                        if (prefetchedBackdropUrls.size > 300) {
+                            val it = prefetchedBackdropUrls.iterator()
+                            if (it.hasNext()) {
+                                it.next()
+                                it.remove()
+                            }
+                        }
+                    } else {
+                        prefetchFailedUntil[task.url] = System.currentTimeMillis() + PREFETCH_FAILURE_COOLDOWN_MS
+                    }
+                }
+            }
+        } finally {
+            synchronized(prefetchLock) {
+                activePrefetchWorkers = (activePrefetchWorkers - 1).coerceAtLeast(0)
+                if (prefetchQueue.isNotEmpty()) {
+                    pumpPrefetchWorkersLocked()
+                }
+            }
+        }
     }
 }
 

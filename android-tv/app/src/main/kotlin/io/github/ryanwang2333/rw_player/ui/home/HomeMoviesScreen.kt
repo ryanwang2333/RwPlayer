@@ -52,6 +52,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,6 +101,7 @@ fun HomeMoviesScreen(
     isSyncing: Boolean,
     focusSignal: Int,
     detailCloseSignal: Int,
+    restoreFocusSignal: Int = 0,
     onExitLeft: (FocusRequester?) -> Unit,
     onQuickPlay: (CatalogItem) -> Unit,
     onOpenDetail: (CatalogItem) -> Unit,
@@ -159,6 +161,34 @@ fun HomeMoviesScreen(
     var candidateHero by remember(mediaType, defaultHero?.id) { mutableStateOf(defaultHero) }
     var activeHero by remember(mediaType, defaultHero?.id) { mutableStateOf(defaultHero) }
 
+    var lastPrefetchSignature by remember(mediaType) { mutableStateOf<String?>(null) }
+    val homeContext = LocalContext.current
+
+    // 1:1 对齐 Windows 端：首屏稳定 900ms 后低并发后台静默预取当前分类全部影片的 backdrop
+    LaunchedEffect(mediaType, categoryItems, authToken, catalog.catalogUrl) {
+        if (categoryItems.isEmpty()) {
+            lastPrefetchSignature = null
+            return@LaunchedEffect
+        }
+        val sig = "$mediaType:${categoryItems.size}:${categoryItems.first().id}:${categoryItems.last().id}:${authToken.orEmpty()}"
+        if (sig == lastPrefetchSignature) return@LaunchedEffect
+        lastPrefetchSignature = sig
+        delay(900L)
+        val urls = categoryItems.mapNotNull { item ->
+            catalog.resolveImageUrl(item.backdrop ?: item.poster)?.takeIf { it.isNotBlank() }
+        }
+        if (urls.isNotEmpty()) {
+            io.github.ryanwang2333.rw_player.ui.image.RwImageLoader.prefetchBackdrops(
+                context = homeContext,
+                urls = urls,
+                imageLoader = imageLoader,
+                bearerToken = authToken,
+                authOriginUrl = catalog.catalogUrl,
+                prioritize = false,
+            )
+        }
+    }
+
     LaunchedEffect(candidateHero?.id) {
         if (candidateHero?.id != activeHero?.id) {
             delay(260L)
@@ -184,6 +214,27 @@ fun HomeMoviesScreen(
     var hasInitialFocused by remember(mediaType) { mutableStateOf(false) }
     var transientDetailReturnItemId by remember { mutableStateOf<String?>(null) }
     var detailReturnFromHero by remember { mutableStateOf(false) }
+    var lastFocusedGridItemId by remember(mediaType) { mutableStateOf<String?>(null) }
+    var lastFocusedFromHero by remember(mediaType) { mutableStateOf(true) }
+
+    LaunchedEffect(restoreFocusSignal) {
+        if (restoreFocusSignal <= 0) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        val ok = if (lastFocusedFromHero) {
+            runCatching { heroPlayFocus.requestFocus() }.isSuccess
+        } else {
+            val targetIndex = lastFocusedGridItemId?.let { id -> pagedSlice.items.indexOfFirst { it.id == id } } ?: -1
+            if (targetIndex in cellFocusRequesters.indices) {
+                runCatching { cellFocusRequesters[targetIndex].requestFocus() }.isSuccess
+            } else {
+                false
+            }
+        }
+        if (!ok) {
+            runCatching { heroPlayFocus.requestFocus() }
+        }
+    }
 
     // 根治「加载更多」陈旧闭包丢焦：扩容重建 cellFocusRequesters 后再落焦目标新条目
     LaunchedEffect(pagedSlice.items.size, pendingFocusIndex) {
@@ -593,12 +644,17 @@ fun HomeMoviesScreen(
                                             DesktopPosterCard(
                                                 item = item,
                                                 posterUrl = posterUrl,
+                                                backdropUrl = catalog.resolveImageUrl(item.backdrop ?: item.poster),
                                                 imageLoader = imageLoader,
                                                 authToken = authToken,
                                                 authOriginUrl = catalog.catalogUrl,
                                                 bottomLeftBadge = bottomLeftOverride,
                                                 progressRatio = resume?.takeIf { it.isResumable }?.progressRatio,
                                                 isCompleted = resume?.isCompleted == true,
+                                                onFocused = {
+                                                    lastFocusedGridItemId = item.id
+                                                    lastFocusedFromHero = false
+                                                },
                                                 modifier = Modifier
                                                     .focusRequester(cellReq)
                                                     .onPreviewKeyEvent { ev ->
@@ -933,12 +989,28 @@ fun DesktopPosterCard(
     authToken: String?,
     authOriginUrl: String?,
     modifier: Modifier = Modifier,
+    backdropUrl: String? = posterUrl,
     bottomLeftBadge: String? = if (!item.isMovie) item.episodeSummaryBadge else null,
     progressRatio: Float? = null,
     isCompleted: Boolean = false,
+    onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
+    val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused, backdropUrl, authToken, authOriginUrl) {
+        if (focused && !backdropUrl.isNullOrBlank()) {
+            // 1:1 对齐 Windows 端：聚焦时 0 延迟插队到预取队列头部
+            io.github.ryanwang2333.rw_player.ui.image.RwImageLoader.prefetchBackdrop(
+                context = context,
+                url = backdropUrl,
+                imageLoader = imageLoader,
+                bearerToken = authToken,
+                authOriginUrl = authOriginUrl,
+                prioritize = true,
+            )
+        }
+    }
     val titleColor by animateColorAsState(
         targetValue = if (focused) Color.White else RwTvColors.OnSurface,
         animationSpec = tween(durationMillis = 130),
@@ -968,7 +1040,10 @@ fun DesktopPosterCard(
             modifier = modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .onFocusChanged { focused = it.isFocused },
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) onFocused()
+                },
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 RwPosterImage(
