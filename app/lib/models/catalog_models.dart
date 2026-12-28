@@ -1,6 +1,6 @@
-import '../ui/desktop/media_utils.dart';
+import '../core/utils/media_utils.dart';
 import 'source_config.dart';
-import '../core/openlist_api.dart';
+import '../core/network/openlist_api.dart';
 
 /// `rw_catalog.json` v1 协议单集模型。
 class CatalogEpisode {

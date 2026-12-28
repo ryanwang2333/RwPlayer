@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:window_manager/window_manager.dart';
 
-import 'core/proxy_bridge.dart';
+import 'core/network/proxy_bridge.dart';
 import 'models/source_config.dart';
-import 'ui/desktop/desktop_shell.dart';
+import 'ui/desktop/shell/desktop_shell.dart';
 import 'ui/theme/rw_theme_tokens.dart';
 
 /// RW Player Flutter 跨端入口（Windows / Android TV / Mobile）。

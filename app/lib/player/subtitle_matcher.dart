@@ -1,6 +1,6 @@
-import '../core/openlist_api.dart';
+import '../core/network/openlist_api.dart';
 import '../models/source_config.dart';
-import '../player/player_backend.dart';
+import 'player_backend.dart';
 
 /// 自动选轨结果：三选一（内嵌轨道 ID / 同目录外挂字幕 / 关闭）。
 class SubtitlePickResult {

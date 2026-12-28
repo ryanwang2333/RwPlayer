@@ -45,7 +45,7 @@ class MpvKitBackend implements PlayerBackend {
     bool enableHardwareAcceleration = true,
     String hwdecMode = 'auto',
     MpvVideoRenderer renderer = MpvVideoRenderer.auto,
-    int bufferSizeBytes = 256 * 1024 * 1024,
+    int? bufferSizeBytes,
     String preferredSubtitleLang = 'zh',
     String preferredAudioLang = 'auto',
     double subtitleScale = 1.0,
@@ -57,8 +57,9 @@ class MpvKitBackend implements PlayerBackend {
                 ? _resolveHwdec(hwdecMode)
                 : 'no',
             'tone-mapping': 'bt.2446a',
-            'hdr-compute-peak': 'yes',
-            'target-colorspace-hint': 'yes',
+            // 对齐 mpv_kit 0.1.10 默认值（mpv #17626）：目标纹理为 SDR 8bit，
+            // 开启逐帧 hdr-compute-peak 会造成 gpu-next 渲染尖峰与掉帧。
+            'hdr-compute-peak': 'no',
             if (_alangForPreference(preferredAudioLang).isNotEmpty)
               'alang': _alangForPreference(preferredAudioLang),
             if (SubtitleMatcher.slangForPreference(preferredSubtitleLang)
@@ -69,7 +70,7 @@ class MpvKitBackend implements PlayerBackend {
             'sub-auto': 'no',
             'sub-scale': subtitleScale.clamp(0.5, 2.0).toStringAsFixed(2),
             if (Platform.isWindows) 'sub-font': 'Microsoft YaHei UI',
-            'demuxer-max-bytes': '$bufferSizeBytes',
+            if (bufferSizeBytes != null) 'demuxer-max-bytes': '$bufferSizeBytes',
             'demuxer-lavf-probesize': '33554432',
             'demuxer-lavf-analyzeduration': '10',
             'network-timeout': '30',

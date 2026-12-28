@@ -1,7 +1,7 @@
 import 'dart:math';
 
-import '../core/openlist_api.dart';
-import '../ui/desktop/media_utils.dart';
+import '../core/network/openlist_api.dart';
+import '../core/utils/media_utils.dart';
 
 /// 音乐播放模式枚举。
 enum MusicPlayMode {

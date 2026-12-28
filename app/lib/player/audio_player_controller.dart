@@ -7,11 +7,11 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:mpv_kit_video/mpv_kit_video.dart';
 
-import '../core/audio_tag_reader.dart';
-import '../core/music_audio_cache.dart';
-import '../core/music_tag_cache.dart';
-import '../core/openlist_api.dart';
-import '../core/proxy_bridge.dart';
+import '../core/music/audio_tag_reader.dart';
+import '../core/music/music_audio_cache.dart';
+import '../core/music/music_tag_cache.dart';
+import '../core/network/openlist_api.dart';
+import '../core/network/proxy_bridge.dart';
 import '../models/lrc_parser.dart';
 import '../models/music_models.dart';
 import '../models/source_config.dart';

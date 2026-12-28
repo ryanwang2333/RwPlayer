@@ -1,5 +1,5 @@
-import '../core/openlist_api.dart';
-import '../ui/desktop/media_utils.dart';
+import '../core/network/openlist_api.dart';
+import '../core/utils/media_utils.dart';
 import 'catalog_models.dart';
 
 /// 播放器与选集面板统一的剧集条目模型（保留真实 `filePath` 与 `episodeNumber`）。
