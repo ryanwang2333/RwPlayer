@@ -5,7 +5,7 @@
 ## 当前状态
 - 版本：`0.1.0+1`（分支 `main`）；原生 Android TV 源码位于独立分支 `feat/android-tv-native`（固定 worktree：`.worktrees/tv`，已忽略）。
 - 已完成阶段：Phase 0–1.7（`core-proxy`、Windows 桌面端零拷贝播控、只读海报墙、无损音乐库与双层缓存）。
-- 最新 TV 发布：`v0.3.7-tv`（`versionCode = 9`，`releases/RwPlayer-v0.3.7-tv-release.apk`），已修复外国电影 `auto` 音轨回退中文系统语言导致误选中文配音的问题（`SourceFirstTrackSelector` + 双渲染器合并防 TrueHD 被 AC3 国语反杀 + 消除 `onCreate` 异步竞态 + 字幕签名重算与同源记忆回退）；此前 `v0.3.6-tv`（`6d52c68`）完成片尾 EOF 智能判定与诊断增强，`v0.3.5-tv`（`52d6992`）完成 ASS/多对象 PGS/影院风 SRT 样式，`v0.3.3-tv`（`374f6f7`）完成双层背景预取队列与双击退出焦点恢复。
+- 最新 TV 发布：`v0.3.8-tv`（`versionCode = 10`，`releases/RwPlayer-v0.3.8-tv-release.apk`），已完成大文件缓冲与稳定性修复（`core-proxy` 边收边吐不增加夸克请求数、`last_stream_error` 新会话清空、high 档代理池 320 MB / Exo 160 MB / 重缓冲门槛 4s、切外部播放器先释放硬解返回后重建、DV 解码失败自动切 `hdr10_only` 重试、双 `DV` 徽章去重、错误详情扩至 8 行）；此前 `v0.3.7-tv`（`c856731`）修复 `auto` 音轨回退中文系统语言问题，`v0.3.6-tv`（`6d52c68`）完成片尾 EOF 智能判定与诊断增强，`v0.3.5-tv`（`52d6992`）完成 ASS/多对象 PGS/影院风 SRT 样式，`v0.3.3-tv`（`374f6f7`）完成双层背景预取队列与双击退出焦点恢复。
 
 ## 验证命令
 
