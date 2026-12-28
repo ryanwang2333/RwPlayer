@@ -285,4 +285,69 @@ class Step4ClosingUnitTest {
             ),
         )
     }
+
+    @Test
+    fun nearEndEofTreatedAsEndedOnlyWhenSafe() {
+        val dur = 24 * 60 * 1000L // 24 分钟剧集
+        // 片尾 3 秒内 + 根因 EOF + 代理无报错 -> 视为播完
+        assertTrue(
+            PlayerActivity.isNearEndEof(
+                errorCode = PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                isEofCause = true,
+                positionMs = dur - 3_000L,
+                durationMs = dur,
+                proxyHasError = false,
+            ),
+        )
+        assertEquals(
+            "treat_as_ended",
+            PlayerActivity.resolveErrorRetryAction(
+                errorCode = PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                ioRetryCount = 0,
+                assBypassed = false,
+                forceStandardMode = false,
+                assActive = true,
+                isNearEndEof = true,
+            ),
+        )
+        // 片尾但代理有真实报错 -> 绝不吞错
+        assertFalse(
+            PlayerActivity.isNearEndEof(
+                errorCode = PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                isEofCause = true,
+                positionMs = dur - 3_000L,
+                durationMs = dur,
+                proxyHasError = true,
+            ),
+        )
+        // 正片中途 EOF -> 绝不误判为播完
+        assertFalse(
+            PlayerActivity.isNearEndEof(
+                errorCode = PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                isEofCause = true,
+                positionMs = dur / 2,
+                durationMs = dur,
+                proxyHasError = false,
+            ),
+        )
+        // 时长过短 (<30s) 或未知 (0) -> 绝不误判
+        assertFalse(
+            PlayerActivity.isNearEndEof(
+                errorCode = PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                isEofCause = true,
+                positionMs = 19_000L,
+                durationMs = 20_000L,
+                proxyHasError = false,
+            ),
+        )
+        assertFalse(
+            PlayerActivity.isNearEndEof(
+                errorCode = PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                isEofCause = true,
+                positionMs = 0L,
+                durationMs = 0L,
+                proxyHasError = false,
+            ),
+        )
+    }
 }

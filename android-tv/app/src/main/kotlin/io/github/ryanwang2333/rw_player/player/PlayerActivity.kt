@@ -192,8 +192,32 @@ class PlayerActivity : ComponentActivity() {
             PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
         )
 
+        private const val NEAR_END_EOF_MIN_DURATION_MS = 30_000L
+        private const val NEAR_END_EOF_WINDOW_MS = 15_000L
+
+        /**
+         * 判断是否为片尾容器 `EOFException`（如部分 MKV 末尾元素长度/对齐略超文件尾时，
+         * Media3 `DefaultExtractorInput.skipFully` 会抛出 `EOFException` 而非正常返回 `STATE_ENDED`）。
+         * 严格条件：仅 `ERROR_CODE_IO_UNSPECIFIED` + 根因 `EOFException` + 代理无报错 +
+         * 时长 ≥ 30 秒且进度已处于最后 `min(15s, duration/20)` 内，绝不掩盖正片/中途断流。
+         */
+        fun isNearEndEof(
+            errorCode: Int,
+            isEofCause: Boolean,
+            positionMs: Long,
+            durationMs: Long,
+            proxyHasError: Boolean,
+        ): Boolean {
+            if (errorCode != PlaybackException.ERROR_CODE_IO_UNSPECIFIED) return false
+            if (!isEofCause || proxyHasError) return false
+            if (durationMs < NEAR_END_EOF_MIN_DURATION_MS || positionMs < 0L) return false
+            val toleranceMs = minOf(NEAR_END_EOF_WINDOW_MS, durationMs / 20L)
+            return positionMs >= (durationMs - toleranceMs).coerceAtLeast(0L)
+        }
+
         /**
          * 播放错误自动恢复策略（纯 JVM 可测）：
+         * - 片尾无代理报错的 `EOFException`：按正常播完处理（返回 `"treat_as_ended"`），放行 5s 自动连播；
          * - IO 错误：优先保留当前字幕管线做最多 1 次瞬态重试（返回 `"retry_io"`），避免把正常的 ASS 误降级；
          * - 非 IO 错误且 ASS 管线仍处于启用态：触发一次标准模式绕过降级（返回 `"bypass_ass"`）；
          * - 其余情况直接透出错误界面（返回 `"show_error"`）。
@@ -204,7 +228,9 @@ class PlayerActivity : ComponentActivity() {
             assBypassed: Boolean,
             forceStandardMode: Boolean,
             assActive: Boolean,
+            isNearEndEof: Boolean = false,
         ): String = when {
+            isNearEndEof -> "treat_as_ended"
             isIoPlaybackError(errorCode) && ioRetryCount < 1 -> "retry_io"
             !isIoPlaybackError(errorCode) && !assBypassed && !forceStandardMode && assActive -> "bypass_ass"
             else -> "show_error"
@@ -261,6 +287,7 @@ class PlayerActivity : ComponentActivity() {
     private var assBypassed: Boolean = false
     private var ioRetryCount: Int = 0
     private var hasClosed: Boolean = false
+    private var endedByNearEndEof: Boolean = false
     private var wasPlayingBeforePause: Boolean = false
     private var isCurrentSubtitleAss: Boolean = false
     private var currentSubSampleMime: String = ""
@@ -868,6 +895,7 @@ class PlayerActivity : ComponentActivity() {
         seekStateMachine.cancel()
         currentErrorCode = null
         currentErrorMessage = null
+        endedByNearEndEof = false
         currentVideoDecoderName = ""
         currentAudioDecoderName = ""
         totalDroppedFrames = 0
@@ -1088,9 +1116,11 @@ class PlayerActivity : ComponentActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val rootCause = generateSequence<Throwable>(error) { it.cause }.lastOrNull()
+                val causeChain = generateSequence<Throwable>(error) { it.cause }.toList()
+                val rootCause = causeChain.lastOrNull()
+                val isEofCause = causeChain.any { it is java.io.EOFException }
                 val topFrames = (rootCause ?: error).stackTrace
-                    .take(2)
+                    .take(6)
                     .joinToString(" <- ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
                 val detail = buildString {
                     append(error.message ?: error.errorCodeName)
@@ -1101,7 +1131,23 @@ class PlayerActivity : ComponentActivity() {
                         append("\n@ $topFrames")
                     }
                 }
-                Log.e(TAG, "onPlayerError code=${error.errorCodeName}: $detail", error)
+                val durMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                val posMs = player.currentPosition.coerceAtLeast(0L)
+                val proxyLastError = runCatching {
+                    JSONObject(CoreProxyNative.getDiagnosticsJson()).optString("last_stream_error").trim()
+                }.getOrDefault("")
+                val nearEndEof = isNearEndEof(
+                    errorCode = error.errorCode,
+                    isEofCause = isEofCause,
+                    positionMs = posMs,
+                    durationMs = durMs,
+                    proxyHasError = proxyLastError.isNotEmpty(),
+                )
+                Log.e(
+                    TAG,
+                    "onPlayerError code=${error.errorCodeName} pos=$posMs/$durMs nearEndEof=$nearEndEof proxyErr='$proxyLastError': $detail",
+                    error,
+                )
 
                 val action = resolveErrorRetryAction(
                     errorCode = error.errorCode,
@@ -1109,13 +1155,42 @@ class PlayerActivity : ComponentActivity() {
                     assBypassed = assBypassed,
                     forceStandardMode = forceStandardMode,
                     assActive = assController?.isDegraded == false,
+                    isNearEndEof = nearEndEof,
                 )
-                val retryPos = if (player.duration != C.TIME_UNSET && player.duration > 0L) {
-                    player.currentPosition.coerceAtLeast(0L)
-                } else {
-                    startPositionMs
-                }
+                val retryPos = if (durMs > 0L) posMs else startPositionMs
                 when (action) {
+                    "treat_as_ended" -> {
+                        endedByNearEndEof = true
+                        Log.w(TAG, "Treating near-end EOF ($posMs/$durMs ms) as playback ended for auto-next")
+                        PlayerBridge.emitWarning(
+                            mediaPath,
+                            "检测到片尾容器 EOF（$posMs/$durMs ms），已按播完处理",
+                        )
+                        if (durMs > 0L) {
+                            userLibraryRepo?.saveWatchProgress(
+                                filePath = mediaPath,
+                                title = mediaTitle,
+                                subtitle = mediaSubtitle,
+                                positionMs = durMs,
+                                durationMs = durMs,
+                                forceCompleted = true,
+                            )
+                        }
+                        runCatching { player.stop() }
+                        uiState.update {
+                            it.copy(
+                                phase = PlaybackUiPhase.ENDED,
+                                showPlayButton = true,
+                                isPlaying = false,
+                                positionMs = if (durMs > 0L) durMs else posMs,
+                                errorCode = null,
+                                errorMessage = null,
+                            )
+                        }
+                        PlayerBridge.emitState(mediaPath, "ended", false, durMs, durMs)
+                        startAutoNextCountdownIfEligible()
+                        return
+                    }
                     "retry_io" -> {
                         ioRetryCount++
                         PlayerBridge.emitWarning(
@@ -1230,6 +1305,9 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun syncStateFromPlayer(player: ExoPlayer) {
+        if (endedByNearEndEof && currentErrorCode == null) {
+            return
+        }
         val phase = resolvePlaybackPhase(
             playbackState = player.playbackState,
             playWhenReady = player.playWhenReady,
@@ -1487,7 +1565,16 @@ class PlayerActivity : ComponentActivity() {
                 append(" · 分片=$chunks")
             }
         }.getOrDefault("")
-        return "v0.3.3-tv · 档位=$memoryTier · 视频轨 $videoCount（支持 $supportedVideo） · 音轨 $audioCount · ASS绕过=$assBypassed · IO重试=$ioRetryCount$proxyErr"
+        val appVersion = runCatching {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+        }.getOrDefault("").ifBlank { "unknown" }
+        val posLabel = exoPlayer?.let { p ->
+            val pos = p.currentPosition.coerceAtLeast(0L)
+            val dur = p.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+            if (dur > 0L) " · 进度 ${io.github.ryanwang2333.rw_player.ui.player.formatPlayerTime(pos)}/${io.github.ryanwang2333.rw_player.ui.player.formatPlayerTime(dur)}" else ""
+        }.orEmpty()
+        return "v$appVersion · 档位=$memoryTier · 视频轨 $videoCount（支持 $supportedVideo） · 音轨 $audioCount · ASS绕过=$assBypassed · IO重试=$ioRetryCount$posLabel$proxyErr"
     }
 
     private fun selectAudioTrack(id: String) {

@@ -8,7 +8,7 @@
 ## 1. 当前状态总览
 
 - **当前活动分支**：`feat/android-tv-native`（固定 worktree：`C:\Users\Willard\Desktop\RwPlayer\.worktrees\tv`，基线 `main` / `7980323`）
-- **最新里程碑**：已完成 **`v0.3.5-tv`（`versionCode = 7`）** 纯 Media3 字幕修复（新增 `RwPgsSubtitleParser` + `RwSubtitleParserFactory` 完整蓝光 HDMV PGS 多对象/分片/裁剪/多调色板状态机，以及 `SubtitleView` 影院风白字黑描边全透明底 SRT 样式）；此前 **`v0.3.4-tv`（`versionCode = 6`）** 完成 ASS 字幕全链路修复（升级 `ass-media:0.6.0-rc01`、修复 `application/x-media3-cues` 误判与 `ExtractorsFactory` 转发、放宽缓存至 `64/96/128 MB`、内置 `NotoSansSC-Regular.otf`、常驻 `PlaybackStatsCard` 诊断行）；`v0.3.3-tv`（`versionCode = 5`，Commit `374f6f7`）完成自动连播 `EOFException` 修复、双层背景预取队列与双击退出焦点恢复
+- **最新里程碑**：已完成 **`v0.3.6-tv`（`versionCode = 8`）** 片尾 `EOFException` 智能判定与诊断增强（放行 5 秒自动连播、动态版本号、6 帧堆栈、进度透出及 `core-proxy` 满池尾读集成测试）；此前 **`v0.3.5-tv`（`versionCode = 7`，Commit `52d6992`）** 完成纯 Media3 多对象 PGS 解码与影院风全透明底 SRT 样式（真机实测通过）；`v0.3.4-tv`（`versionCode = 6`）完成 ASS 字幕全链路修复；`v0.3.3-tv`（`versionCode = 5`，Commit `374f6f7`）完成双层背景预取队列与双击退出焦点恢复
 - **已完成里程碑（纯原生 Android TV，Jetpack Compose for TV）**：
   - **Step 1 / 1.1**：独立 Gradle + Compose for TV 工程、`core-proxy` Android JNI 桥与双 ABI 16 KB `.so`、纯 Kotlin `StateFlow`/`SharedFlow` 音视频桥（零 `io.flutter`）、R8 保活规则、`DoubleBackExitTracker` 退出胶囊。
   - **Step 2 / 2.1 / 2.2**：全局行级拓扑焦点框架 `RwTvFocusKit`、原生数据层（Keystore AES-256-GCM 设置库、`OpenListClient`、`CatalogRepository`、`ProxySessionCoordinator`）、影院级 Compose 播放器与 `RwTvTextField`（行内纯展示 + 独立弹窗原生 `EditText`）。
@@ -19,9 +19,13 @@
     - **全页面对等重构**：新增 `SearchScreen`（全局搜索 + 远端网盘搜索）、`FavoritesScreen`、`HistoryScreen`、`FileBrowserScreen`；增强 `HomeMoviesScreen`（续播 Hero + 进度条 + 已看绿点 + 骨架屏）、`MediaDetailScreen`（续播按钮 + 收藏/定位目录 + 正/倒序 + `tmdbSeasonCounts` + 分集进度）、`MusicScreen`（网盘目录/我喜欢的音乐双页签 + 封面图 + 可聚焦进度条 + 播放模式切换 + LRC 歌词面板 + VSync 均衡器 + 侧栏迷你播放胶囊）；重做 4 分组 `SettingsScreen`（含折叠高级连接、扫码配对、离线导入导出、缓存统计/清理、自更新）与实时遥测 `DiagnosticsScreen`。
     - **播放器收尾与视觉细节打磨**：新增 `选集` / `画面比例` 焦点围栏抽屉、5 秒播完自动连播倒计时、`SubtitleMatcher` 自动选轨与目录记忆、`subtitleScale` 字幕缩放、实时代理遥测统计卡、`ActivityResultLauncher` 外部播放回传、低内存字体上限 16 MB；修复 `RwMetaBadge` 聚焦深底高对比、侧栏抽屉遮罩防透字、详情/设置/诊断首焦置顶。
 - **最新已验货 Release APK**：
-  - `C:\Users\Willard\Desktop\RwPlayer\releases\RwPlayer-v0.3.5-tv-release.apk`（`25,529,646` 字节，`versionCode = 7`，`versionName = "0.3.5-tv"`，正式签名 `rwplayer-release.jks`，SHA-256：`557330F8A7B6C2CF99E35CDA91ABE48B4D16E24FA782519BD112BAAF6EDE9B1D`，内置 `NotoSansSC-Regular.otf` 兜底字体、`ass-media:0.6.0-rc01` 与自定义 `RwPgsSubtitleParser`）
+  - `C:\Users\Willard\Desktop\RwPlayer\releases\RwPlayer-v0.3.6-tv-release.apk`（`25,529,646` 字节，`versionCode = 8`，`versionName = "0.3.6-tv"`，正式签名 `rwplayer-release.jks`，SHA-256：`E71AD225B3264CC298DFE63C7A6D4BBBD7E3B0B6E654C4046BD9153D123E446B`，内置 `NotoSansSC-Regular.otf` 兜底字体、`ass-media:0.6.0-rc01` 与自定义 `RwPgsSubtitleParser`）
   - 内置 `arm64-v8a` / `armeabi-v7a` 双 ABI 最新 `libcore_proxy.so`（`2,929,928` / `1,828,084` 字节）
-- **v0.3.4-tv / v0.3.5-tv 专项修复与验证**：
+- **v0.3.6-tv 片尾 EOF 修复与验证**：
+  - **片尾 `EOFException` 挡死自动连播**：R8 反解真机截图 `@ d00.r:25 <- d00.j:27` 为 `DefaultExtractorInput.skipFully -> readFromUpstream`，代理侧零报错且满池 16 片（`core-proxy` 新增 `full_pool_tail_split_and_episode_switch_never_truncates` 证实尾读与切集无截断）；在 `PlayerActivity.isNearEndEof()` 中严格限定仅当 `ERROR_CODE_IO_UNSPECIFIED` + 根因 `EOFException` + 代理无报错 + 时长 ≥ 30 秒且进度位于最后 `min(15s, duration/20)` 内时按播完处理（置 `endedByNearEndEof` 防 `STATE_IDLE` 覆盖，放行 5 秒自动连播窗口），绝不掩盖正片/中途网络断流。
+  - **诊断增强**：`buildTrackSupportSummary` 动态读取 `versionName`（消除误显 `v0.3.3-tv`），补充 `mm:ss/mm:ss` 当前进度并将根因堆栈扩至 6 帧。
+  - **验证**：`core-proxy` `cargo test` `14/14 passed`、`android-tv` `testDebugUnitTest` `43/43 passed`、`lintDebug` 通过、`assembleRelease` `BUILD SUCCESSFUL`、`zipalign -c -P 16 -v 4` 与 `apksigner verify` 通过（零 `x86`/`x86_64`/`libmpv`/`io.flutter`）。
+- **v0.3.4-tv / v0.3.5-tv 专项修复与验证（Commit `52d6992`，PGS/SRT 真机实测已通过）**：
   - **ASS 字幕全链路修复（`v0.3.4-tv`）**：升级 `ass-media:0.6.0-rc01`；修复 `application/x-media3-cues`（真实 MIME 位于 `codecs`）的 ASS 误判；完善 `ExtractorsFactory` 全方法转发与 `ObservingAssMatroskaExtractor` 内封字体观测；ASS 缓存放宽至 `64/96/128 MB`；内置 `assets/fonts/NotoSansSC-Regular.otf`（8.3 MB，SIL OFL 1.1）并在 `MainActivity` 启动期后台预热；在 `PlaybackStatsCard` 常驻字幕引擎、轨格式与 `libass` 字体/降级诊断行。
   - **PGS 多对象解码与 SRT 影院风样式（`v0.3.5-tv`）**：反编译核验确认 Media3 `1.11.2` `PgsParser` 仅用单 `CueBuilder`、跳过 `objectId`/`paletteId`/裁剪框/`WDS`/Epoch 状态机并在每次 `END` 后清零；新增纯 Kotlin `PgsDecoder` + `RwPgsSubtitleParser` + `RwSubtitleParserFactory` 接管 `application/pgs`（支持 `Epoch Start`/`Acquisition Point`/`Normal Case`、`ODS` 跨段分片重组、`objectId` 双裁剪框、`PDS` 多调色板 BT.709/BT.601 转换、`WDS` 安全裁剪与空 `PCS` 清屏，按精准归一化坐标输出多 `Cue.bitmap`）。同时在 `PlayerActivity.createCinemaCaptionStyle()` 为 `SubtitleView` 显式配置白字黑描边全透明底 `CaptionStyleCompat`（不调用 `setUserDefaultStyle()` 避免被系统黑底覆盖，底部边距 `0.06f`），并在统计卡片标注 `RwPGS(多对象)`。
   - **验证**：`android-tv` `testDebugUnitTest` `42/42 passed`（新增 `RwPgsSubtitleParserTest` 4 项核心场景及 `isPgsSubtitleFormat` 判定）、`lintDebug` 通过（`abortOnError = true`）、`assembleRelease` `BUILD SUCCESSFUL`、`zipalign -c -P 16 -v 4` 与 `apksigner verify` 通过、仅含 `arm64-v8a` / `armeabi-v7a` 双 ABI（零 `x86`/`x86_64`/`libmpv`/`io.flutter`）。
@@ -32,7 +36,7 @@
   - **验证**：`core-proxy` `cargo test` `13/13 passed`、`android-tv` `testDebugUnitTest assembleRelease` `BUILD SUCCESSFUL`。
 - **当前验证基线**：
   - `app/`（Windows 桌面端）：`flutter build windows --release` 构建通过（`app/build/windows/x64/runner/Release/rw_player.exe` 已嵌入新版 `app_icon.ico`），`flutter analyze --no-fatal-infos --no-fatal-warnings` 0 错误/0 警告、`flutter test` `116/116 passed`
-  - `android-tv`：`testDebugUnitTest` `42/42 passed`（0 failures/errors/skipped）、`lintDebug` `0 error`、`assembleRelease` `BUILD SUCCESSFUL`
+  - `android-tv`：`testDebugUnitTest` `43/43 passed`（0 failures/errors/skipped）、`lintDebug` `0 error`、`assembleRelease` `BUILD SUCCESSFUL`；`core-proxy`：`cargo test` `14/14 passed`
   - **TV 端高码率缓冲与 ASS 特效字幕专项修复**：
     - 代理分片池上调至 `128 / 192 / 256 MB`（保持 `16 MB` 分片不变以控制请求数，`prefetch_concurrency` 为 `low=2 / standard=3 / high=3`）；ExoPlayer 缓冲上限上调至 `64 / 96 / 128 MB`（`bufferForPlaybackAfterRebufferMs = 2_000 ms`），并在「设置与连接 → 播放与字幕」新增手动「缓存分级」覆盖开关（`cache_tier_override`: `auto/low/standard/high`）。
     - ASS 特效字幕（`SubtitleAssController` + `PlayerActivity`）：API ≥ 29 默认切换 `AssRenderType.OVERLAY_OPEN_GL`（消除 `OVERLAY_CANVAS` 闪烁，API ≤ 28 保留 `OVERLAY_CANVAS`）；放宽系统 CJK 字体限制至 `48/64 MB` 并扫描 `/system_ext/fonts`、`/vendor/fonts`，`MainActivity` 启动期后台预热缓存消除 `createTrack()` 竞态；新增 `RwAssMatroskaExtractor` 补齐缺失/大小写/`application/octet-stream` 内嵌字体 MIME 白名单；反射补调 `AssRender.setStorageSize(w, h)` 修复错位；严格互斥 `standardSubtitleView` 与 `assViewContainer` 防止顶部特效触发底部字幕上飞，HUD 角标透出实际渲染管线。
@@ -47,7 +51,7 @@
 ### Android TV 纯原生工程（`android-tv/`）
 | 领域 | 路径 | 职责 |
 | --- | --- | --- |
-| 构建与签名 | `settings.gradle.kts`、`build.gradle.kts`、`gradle.properties`、`app/build.gradle.kts` | `versionCode = 7` / `versionName = "0.3.5-tv"`；Gradle 9.5.0 / AGP 9.3.1 / Kotlin / Compose BOM / `tv-material` / `tv-foundation` / Media3 `1.11.2` / Jellyfin FFmpeg / `ass-media:0.6.0-rc01` / OkHttp / `com.google.zxing:core:3.5.3`（纯 Java）；读取 `key.properties` 正式签名 |
+| 构建与签名 | `settings.gradle.kts`、`build.gradle.kts`、`gradle.properties`、`app/build.gradle.kts` | `versionCode = 8` / `versionName = "0.3.6-tv"`；Gradle 9.5.0 / AGP 9.3.1 / Kotlin / Compose BOM / `tv-material` / `tv-foundation` / Media3 `1.11.2` / Jellyfin FFmpeg / `ass-media:0.6.0-rc01` / OkHttp / `com.google.zxing:core:3.5.3`（纯 Java）；读取 `key.properties` 正式签名 |
 | 清单与混淆 | `app/src/main/AndroidManifest.xml`、`app/proguard-rules.pro`、`app/src/main/res/xml/network_security_config.xml`、`app/src/main/res/values/themes.xml` | `LEANBACK_LAUNCHER`、`mediaPlayback` 前台服务、放行局域网明文 HTTP、`#FF11131B` 启动主题、R8 全量保活规则 |
 | 主入口与导航 | `app/src/main/kotlin/.../MainActivity.kt`、`.../ui/navigation/RwTvSidebar.kt` | 全站状态编排、离线缓存秒开与 30 分钟后台同步、`UserLibraryRepository` 进度回写、`ActivityResultContracts` 外部播放、10 项全功能侧边栏 + 在线指示灯 + 后台音乐胶囊 |
 | 全局焦点与视觉基元 | `.../ui/focus/RwTvFocusKit.kt`、`.../ui/components/{RwTvControls,RwMetaBadge,RwTvDesignSystem,QrCodeImage}.kt`、`.../ui/image/RwImageLoader.kt` | `TvRowTopology`、左右边界出口、`RwTvTextField`（原生 `EditText` 弹窗）、深底高对比 `RwMetaBadge`、矢量二维码、Coil 302 跨源净头拦截器与 Shimmer 骨架屏 |
@@ -58,7 +62,7 @@
 | 代理 JNI 与保活 | `.../proxy/CoreProxyNative.kt`、`ProxyKeepAliveService.kt` | 封装 `libcore_proxy.so`、`stateLock` 并发防护、实时遥测 JSON、WakeLock 续期与空闲停服 |
 | 数据层（对齐桌面端） | `.../data/{SettingsRepository,UserLibraryRepository,OpenListClient,CatalogRepository,CatalogViewHelpers,ProxySessionCoordinator,ConfigTransferCodec,LanPairingServer,SubtitleMatcher,LrcParser}.kt` | Keystore AES-256-GCM 双加密库、OpenList/WebDAV、本地磁盘目录缓存 + ETag 304、Windows `v=2` 加密传输编解码、局域网 HTTP 配对服务、字幕打分与 LRC 解析 |
 | 设备/外播/自更新 | `.../device/TvCapabilityProbe.kt`、`.../external/ExternalPlayerLauncher.kt`、`.../update/TvSelfUpdater.kt` | RAM/HDR/DV/音频直通探测、外部播放器识别与拉起（严禁 `FLAG_ACTIVITY_NEW_TASK`）、GitHub Releases 检查与流式进度自更新 |
-| 纯 JVM 单测 | `app/src/test/java/.../{Step1UnitTest,Step2DataTest,Step21UnitTest,Step23UnitTest,Step3UnitTest,Step33UnitTest,Step4ClosingUnitTest,RwPgsSubtitleParserTest}.kt` | 共 8 个测试集 42 项单测 |
+| 纯 JVM 单测 | `app/src/test/java/.../{Step1UnitTest,Step2DataTest,Step21UnitTest,Step23UnitTest,Step3UnitTest,Step33UnitTest,Step4ClosingUnitTest,RwPgsSubtitleParserTest}.kt` | 共 8 个测试集 43 项单测 |
 
 ### Rust 本地分片代理（`core-proxy/src/`）
 | 模块 | 路径 | 职责 |

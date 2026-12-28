@@ -400,4 +400,144 @@ mod tests {
         assert_eq!(resp.bytes().await.unwrap().as_ref(), b"MKV!");
         shutdown.cancel();
     }
+
+    #[tokio::test]
+    async fn full_pool_tail_split_and_episode_switch_never_truncates() {
+        use crate::cache::chunk_pool::ChunkPool;
+        use crate::config::{MediaSourceSpec, ProxyConfig, RegisterMediaRequest};
+        use crate::fetcher::connector::{build_cdn_client, build_openlist_client};
+        use crate::openlist::OpenListResolver;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let chunk_size = 1024usize;
+        let total_chunks = 18usize; // 大于 16 片缓存池上限
+        let ep_size = chunk_size * total_chunks + 321; // 非整片对齐，覆盖尾片 + tail_split
+        let ep1_data: Vec<u8> = (0..ep_size).map(|i| ((i * 31 + 7) & 0xFF) as u8).collect();
+        let ep2_data: Vec<u8> = (0..ep_size).map(|i| ((i * 17 + 53) & 0xFF) as u8).collect();
+        let ep1_srv = Arc::new(ep1_data.clone());
+        let ep2_srv = Arc::new(ep2_data.clone());
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let d1 = Arc::clone(&ep1_srv);
+                let d2 = Arc::clone(&ep2_srv);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let data = if req.contains("/ep2.mkv") { d2 } else { d1 };
+                    let mut start = 0usize;
+                    let mut end = data.len() - 1;
+                    for line in req.lines() {
+                        if let Some(v) = line.strip_prefix("range: bytes=").or_else(|| line.strip_prefix("Range: bytes=")) {
+                            if let Some((s, e)) = v.trim().split_once('-') {
+                                start = s.parse().unwrap_or(0);
+                                end = e.parse().unwrap_or(data.len() - 1).min(data.len() - 1);
+                            }
+                        }
+                    }
+                    let slice = &data[start..=end];
+                    let header = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nConnection: close\r\n\r\n",
+                        slice.len(),
+                        data.len()
+                    );
+                    let _ = sock.write_all(header.as_bytes()).await;
+                    let _ = sock.write_all(slice).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let config = ProxyConfig {
+            chunk_size_bytes: chunk_size as u64,
+            max_cache_bytes: chunk_size * 16,
+            prefetch_concurrency: 3,
+            eof_guard_bytes: 64,
+            ..ProxyConfig::default()
+        };
+        let telemetry = Arc::new(TelemetryStore::new());
+        let direct_cdn = build_cdn_client(&config, Arc::clone(&telemetry), true).unwrap();
+        let proxied_cdn = build_cdn_client(&config, Arc::clone(&telemetry), false).unwrap();
+        let ol = build_openlist_client(&config).unwrap();
+        let resolver = Arc::new(OpenListResolver::new(
+            ol,
+            direct_cdn.clone(),
+            proxied_cdn.clone(),
+            config.clone(),
+        ));
+        let url_cache = Arc::new(UrlCache::new(resolver, config.clone(), Arc::clone(&telemetry)));
+        let chunk_pool = Arc::new(ChunkPool::new(config.max_cache_bytes, Arc::clone(&telemetry)));
+        let scheduler = Arc::new(ChunkScheduler::new(
+            config,
+            direct_cdn,
+            proxied_cdn,
+            Arc::clone(&url_cache),
+            chunk_pool,
+            telemetry.clone(),
+        ));
+
+        let shutdown = CancellationToken::new();
+        let state = ServerState {
+            session_token: "tok123".into(),
+            scheduler,
+            url_cache: Arc::clone(&url_cache),
+            telemetry: Arc::clone(&telemetry),
+        };
+        let proxy_addr = start_http_server(state, shutdown.clone()).await.unwrap();
+        let client = reqwest::Client::new();
+
+        // 注册并完整读取 ep1（含 tail_split 尾片，占满 16 片缓存池）
+        let id1 = url_cache
+            .register(RegisterMediaRequest {
+                media_id: Some("ep1".into()),
+                source: MediaSourceSpec::DirectUrl {
+                    url: format!("http://{upstream_addr}/ep1.mkv"),
+                },
+                file_name: Some("ep1.mkv".into()),
+                known_size: Some(ep1_data.len() as u64),
+                content_type: Some("video/x-matroska".into()),
+                bypass_system_proxy: Some(true),
+            })
+            .await;
+        let url1 = format!("http://{proxy_addr}/stream/tok123/{id1}/ep1.mkv");
+        let got1 = client.get(&url1).send().await.unwrap().bytes().await.unwrap();
+        assert_eq!(got1.as_ref(), ep1_data.as_slice());
+
+        // 模拟尾寻址读最后 400 字节
+        let tail_start = ep1_data.len() - 400;
+        let tail1 = client
+            .get(&url1)
+            .header(header::RANGE, format!("bytes={tail_start}-"))
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(tail1.as_ref(), &ep1_data[tail_start..]);
+
+        // 切换到 ep2（池已满 16 片），完整读取并校验零截断、零代理报错
+        let id2 = url_cache
+            .register(RegisterMediaRequest {
+                media_id: Some("ep2".into()),
+                source: MediaSourceSpec::DirectUrl {
+                    url: format!("http://{upstream_addr}/ep2.mkv"),
+                },
+                file_name: Some("ep2.mkv".into()),
+                known_size: Some(ep2_data.len() as u64),
+                content_type: Some("video/x-matroska".into()),
+                bypass_system_proxy: Some(true),
+            })
+            .await;
+        let url2 = format!("http://{proxy_addr}/stream/tok123/{id2}/ep2.mkv");
+        let got2 = client.get(&url2).send().await.unwrap().bytes().await.unwrap();
+        assert_eq!(got2.as_ref(), ep2_data.as_slice());
+        assert!(telemetry.snapshot().last_stream_error.is_empty());
+
+        shutdown.cancel();
+    }
 }
