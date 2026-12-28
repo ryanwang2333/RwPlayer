@@ -40,3 +40,6 @@ releases/
 # Bundled Windows libmpv binaries
 tools/mpv-win64/
 tools/libmpv-win64/
+
+# Prebuilt Android native libs (rebuilt from core-proxy/)
+**/jniLibs/**/*.so
