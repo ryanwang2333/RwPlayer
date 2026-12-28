@@ -3,8 +3,9 @@
 > 索引：[../INDEX.md](../INDEX.md) · 架构与协议红线：[./PLAN.md](./PLAN.md) · 简介与构建：[../README.md](../README.md)
 
 ## 当前状态
-- 版本：`0.1.0+1`（分支 `main`）；原生 Android TV 源码位于独立分支 `feat/android-tv-native`。
+- 版本：`0.1.0+1`（分支 `main`）；原生 Android TV 源码位于独立分支 `feat/android-tv-native`（固定 worktree：`.worktrees/tv`，已忽略）。
 - 已完成阶段：Phase 0–1.7（`core-proxy`、Windows 桌面端零拷贝播控、只读海报墙、无损音乐库与双层缓存）。
+- 最新 TV 发布：`v0.3.3-tv`（`versionCode = 5`，提交 `374f6f7`），已修复自动连播 `EOFException`（`Connection: close`、跨集解除首尾 `pinned`、Token 刷新前置、IO 错误保留 ASS 自动重试）、移植 Windows 双层背景预取队列并修复双击返回退出提示丢焦。
 
 ## 验证命令
 
@@ -26,7 +27,7 @@ flutter build windows --release
 
 ## 待办清单
 - **CI**：补充 `.github/workflows/` 自动执行 `cargo test`、`flutter analyze` 与 `flutter test`。
-- **Android TV（`feat/android-tv-native` / Phase 2）**：构建前需从本地安全位置补齐 `key.properties`、`rwplayer-release.jks` 与双 ABI `libcore_proxy.so`（已由 `.gitignore` 忽略）。
+- **Android TV（`feat/android-tv-native` / `.worktrees/tv`）**：正式签名库（`key.properties`、`rwplayer-release.jks`）已同步至 `.worktrees/tv/android-tv/`（均由 `.gitignore` 忽略），后续 TV 构建与调试统一在 `.worktrees/tv` 内进行，不切换主工作区 `main`。
 - **移动端（Phase 3）**：在 `app/lib/ui/mobile/` 实现触控适配与弱网重连；按需评估画中画、CUE 分轨。
 
 ## 硬性约束
