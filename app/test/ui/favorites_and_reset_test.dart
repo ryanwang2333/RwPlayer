@@ -4,13 +4,13 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:rw_player/core/catalog_service.dart';
-import 'package:rw_player/core/music_tag_cache.dart';
-import 'package:rw_player/core/openlist_api.dart';
+import 'package:rw_player/core/catalog/catalog_service.dart';
+import 'package:rw_player/core/music/music_tag_cache.dart';
+import 'package:rw_player/core/network/openlist_api.dart';
 import 'package:rw_player/models/catalog_models.dart';
 import 'package:rw_player/models/source_config.dart';
-import 'package:rw_player/ui/desktop/favorites_page.dart';
-import 'package:rw_player/ui/desktop/settings_page.dart';
+import 'package:rw_player/ui/desktop/library/favorites_page.dart';
+import 'package:rw_player/ui/desktop/settings/settings_page.dart';
 import 'package:rw_player/ui/theme/rw_theme_tokens.dart';
 
 RwCatalog _sampleCatalog() {

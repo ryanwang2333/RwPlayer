@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rw_player/core/audio_tag_reader.dart';
+import 'package:rw_player/core/music/audio_tag_reader.dart';
 
 void _writeU32BE(BytesBuilder b, int v) {
   b.add([

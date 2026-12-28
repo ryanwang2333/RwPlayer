@@ -2,13 +2,13 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rw_player/core/music_audio_cache.dart';
-import 'package:rw_player/core/music_library_service.dart';
-import 'package:rw_player/core/music_tag_cache.dart';
-import 'package:rw_player/core/openlist_api.dart';
+import 'package:rw_player/core/music/music_audio_cache.dart';
+import 'package:rw_player/core/music/music_library_service.dart';
+import 'package:rw_player/core/music/music_tag_cache.dart';
+import 'package:rw_player/core/network/openlist_api.dart';
 import 'package:rw_player/models/music_models.dart';
 import 'package:rw_player/models/source_config.dart';
-import 'package:rw_player/ui/desktop/music_page.dart';
+import 'package:rw_player/ui/desktop/music/music_page.dart';
 import 'package:rw_player/ui/theme/rw_theme_tokens.dart';
 
 class _FakeMusicLibraryService extends MusicLibraryService {

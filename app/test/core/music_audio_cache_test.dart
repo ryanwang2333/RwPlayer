@@ -2,9 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rw_player/core/crypto_store.dart';
-import 'package:rw_player/core/music_audio_cache.dart';
-import 'package:rw_player/core/openlist_api.dart';
+import 'package:rw_player/core/security/crypto_store.dart';
+import 'package:rw_player/core/music/music_audio_cache.dart';
+import 'package:rw_player/core/network/openlist_api.dart';
 import 'package:rw_player/models/music_models.dart';
 import 'package:rw_player/models/source_config.dart';
 

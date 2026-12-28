@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rw_player/core/openlist_api.dart';
-import 'package:rw_player/ui/desktop/settings_page.dart';
+import 'package:rw_player/core/network/openlist_api.dart';
+import 'package:rw_player/ui/desktop/settings/settings_page.dart';
 import 'package:rw_player/ui/theme/rw_theme_tokens.dart';
 
 void main() {

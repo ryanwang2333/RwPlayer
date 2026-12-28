@@ -1,19 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:rw_player/core/crypto_store.dart';
-import 'package:rw_player/core/openlist_api.dart';
+import 'package:rw_player/core/security/crypto_store.dart';
+import 'package:rw_player/core/network/openlist_api.dart';
 import 'package:rw_player/models/catalog_models.dart';
 import 'package:rw_player/models/player_episode_item.dart';
 import 'package:rw_player/models/source_config.dart';
 import 'package:rw_player/player/player_backend.dart';
 import 'package:rw_player/player/subtitle_matcher.dart';
-import 'package:rw_player/ui/desktop/favorites_page.dart';
-import 'package:rw_player/ui/desktop/history_page.dart';
-import 'package:rw_player/ui/desktop/library_placeholder_page.dart';
-import 'package:rw_player/ui/desktop/media_utils.dart';
-import 'package:rw_player/ui/desktop/player_controls.dart';
-import 'package:rw_player/ui/desktop/thumb_cache.dart';
+import 'package:rw_player/ui/desktop/library/favorites_page.dart';
+import 'package:rw_player/ui/desktop/library/history_page.dart';
+import 'package:rw_player/ui/desktop/library/library_placeholder_page.dart';
+import 'package:rw_player/core/utils/media_utils.dart';
+import 'package:rw_player/ui/desktop/player/player_controls.dart';
+import 'package:rw_player/ui/desktop/cache/thumb_cache.dart';
 import 'package:rw_player/ui/theme/rw_glass.dart';
 import 'package:rw_player/ui/theme/rw_theme_tokens.dart';
 

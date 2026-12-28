@@ -5,15 +5,15 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:rw_player/core/catalog_service.dart';
-import 'package:rw_player/core/crypto_store.dart';
-import 'package:rw_player/core/openlist_api.dart';
+import 'package:rw_player/core/catalog/catalog_service.dart';
+import 'package:rw_player/core/security/crypto_store.dart';
+import 'package:rw_player/core/network/openlist_api.dart';
 import 'package:rw_player/models/catalog_models.dart';
 import 'package:rw_player/models/source_config.dart';
-import 'package:rw_player/ui/desktop/library_wall_page.dart';
-import 'package:rw_player/ui/desktop/media_detail_page.dart';
-import 'package:rw_player/ui/desktop/poster_cache.dart';
-import 'package:rw_player/ui/desktop/settings_page.dart';
+import 'package:rw_player/ui/desktop/library/library_wall_page.dart';
+import 'package:rw_player/ui/desktop/library/media_detail_page.dart';
+import 'package:rw_player/ui/desktop/cache/poster_cache.dart';
+import 'package:rw_player/ui/desktop/settings/settings_page.dart';
 import 'package:rw_player/ui/theme/rw_glass.dart';
 import 'package:rw_player/ui/theme/rw_theme_tokens.dart';
 

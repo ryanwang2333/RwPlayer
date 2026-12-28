@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rw_player/core/music_tag_cache.dart';
+import 'package:rw_player/core/music/music_tag_cache.dart';
 
 void main() {
   late Directory tempDir;

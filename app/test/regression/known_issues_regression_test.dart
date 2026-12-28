@@ -3,16 +3,16 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rw_player/core/music_library_service.dart';
-import 'package:rw_player/core/openlist_api.dart';
+import 'package:rw_player/core/music/music_library_service.dart';
+import 'package:rw_player/core/network/openlist_api.dart';
 import 'package:rw_player/models/catalog_models.dart';
 import 'package:rw_player/models/music_models.dart';
 import 'package:rw_player/models/player_episode_item.dart';
 import 'package:rw_player/models/source_config.dart';
 import 'package:rw_player/player/audio_player_controller.dart';
-import 'package:rw_player/ui/desktop/media_detail_page.dart';
-import 'package:rw_player/ui/desktop/music_bottom_dock.dart';
-import 'package:rw_player/ui/desktop/player_controls.dart';
+import 'package:rw_player/ui/desktop/library/media_detail_page.dart';
+import 'package:rw_player/ui/desktop/music/music_bottom_dock.dart';
+import 'package:rw_player/ui/desktop/player/player_controls.dart';
 import 'package:rw_player/ui/theme/rw_theme_tokens.dart';
 
 class _StubAudioController extends AudioPlayerController {

@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mpv_kit_video/mpv_kit_video.dart';
-import 'package:rw_player/ui/desktop/smooth_mpv_surface.dart';
+import 'package:rw_player/ui/desktop/player/smooth_mpv_surface.dart';
 
 void main() {
   group('computeFixedMpvTextureSize', () {

@@ -1,12 +1,12 @@
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rw_player/core/crypto_store.dart';
-import 'package:rw_player/core/music_library_service.dart';
-import 'package:rw_player/core/openlist_api.dart';
+import 'package:rw_player/core/security/crypto_store.dart';
+import 'package:rw_player/core/music/music_library_service.dart';
+import 'package:rw_player/core/network/openlist_api.dart';
 import 'package:rw_player/models/music_models.dart';
 import 'package:rw_player/models/source_config.dart';
-import 'package:rw_player/ui/desktop/media_utils.dart';
+import 'package:rw_player/core/utils/media_utils.dart';
 
 void main() {
   group('Audio extension & format label detection', () {

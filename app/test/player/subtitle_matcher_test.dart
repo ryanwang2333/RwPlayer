@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rw_player/core/openlist_api.dart';
+import 'package:rw_player/core/network/openlist_api.dart';
 import 'package:rw_player/player/player_backend.dart';
 import 'package:rw_player/player/subtitle_matcher.dart';
 
