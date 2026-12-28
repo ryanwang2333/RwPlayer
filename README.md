@@ -2,7 +2,7 @@
 
 面向自建 [OpenList](https://github.com/OpenListTeam/OpenList) 服务的轻量跨平台影音与无损音乐播放器，内置 **Rust 本地有界分片代理**，专为云盘 302 直连场景优化（Windows 桌面端已可用，Android TV 与移动端规划中）。
 
-> 架构规范与协议红线见 [PLAN.md](./PLAN.md) · 开发交接与待办清单见 [HANDOFF.md](./HANDOFF.md)
+> 目录与文件索引见 [INDEX.md](./INDEX.md) · 架构规范与协议红线见 [docs/PLAN.md](./docs/PLAN.md) · 开发交接与待办清单见 [docs/HANDOFF.md](./docs/HANDOFF.md)
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20(Ready)%20%7C%20Android%20TV%20(Planned)%20%7C%20Mobile%20(Planned)-2563EB)
 ![Stack](https://img.shields.io/badge/stack-Flutter%20%2B%20Rust%20%2B%20libmpv-11131B)
@@ -84,18 +84,21 @@ flowchart LR
 │       └── main.rs          # core-proxy-cli 独立调试工具
 ├── app/                     # Flutter 跨端应用（rw_player）
 │   ├── lib/
-│   │   ├── core/            # FFI 桥接、OpenList API、加密存储、海报墙/音乐缓存、局域网配对
+│   │   ├── core/            # network / security / catalog / music / utils
 │   │   ├── models/          # 连接配置、Catalog v1、音乐、LRC 与统一剧集模型
-│   │   ├── player/          # 播放器抽象、mpv_kit_video 后端、音频控制器、字幕匹配与诊断浮层
-│   │   └── ui/              # theme 视觉真源、desktop 桌面端全部视图、tv / mobile 预留目录
-│   ├── test/                # 单元与组件回归测试
+│   │   ├── player/          # 播放器抽象、mpv_kit_video 后端、音频控制器、卡顿监测、字幕与诊断
+│   │   └── ui/              # theme / desktop(shell, library, player, music, settings, cache) / tv / mobile
+│   ├── test/                # core / models / player / ui / regression 测试分组
 │   ├── windows/             # Windows Runner（构建时自动复制 core_proxy.dll）
-│   ├── android/             # Android / TV 工程（待 Phase 2 适配）
+│   ├── android/             # Android / TV 工程（含 jniLibs/libcore_proxy.so，待 Phase 2 适配）
 │   └── ios/                 # iOS 工程（待 Phase 3 适配）
+├── docs/
+│   ├── PLAN.md              # 架构设计、协议红线与路线图
+│   └── HANDOFF.md           # 工程交接、文件速查与待办清单
 ├── tools/
 │   └── quark_eof_probe.py   # CDN EOF Range 限速边界探测脚本（仅用于协议排查）
-├── PLAN.md                  # 架构设计、协议红线与路线图
-└── HANDOFF.md               # 工程交接、文件速查与待办清单
+├── INDEX.md                 # 全仓库目录与文件快速索引
+└── README.md                # 项目介绍与构建说明
 ```
 
 ---

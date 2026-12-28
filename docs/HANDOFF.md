@@ -1,0 +1,37 @@
+# RW Player — 开发交接 (HANDOFF)
+
+> 索引：[../INDEX.md](../INDEX.md) · 架构与协议红线：[./PLAN.md](./PLAN.md) · 简介与构建：[../README.md](../README.md)
+
+## 当前状态
+- 版本：`0.1.0+1`（分支 `main`）；原生 Android TV 源码位于独立分支 `feat/android-tv-native`。
+- 已完成阶段：Phase 0–1.7（`core-proxy`、Windows 桌面端零拷贝播控、只读海报墙、无损音乐库与双层缓存）。
+
+## 验证命令
+
+```bash
+# Rust 代理内核（Windows 需先加载 vcvars64.bat）
+cd core-proxy
+cargo test
+cargo build --release
+
+# Flutter 客户端
+cd app
+flutter pub get
+flutter analyze --no-fatal-infos
+flutter test
+flutter build windows --release
+```
+
+运行时本地数据目录：`%LOCALAPPDATA%\rw_player\`。
+
+## 待办清单
+- **CI**：补充 `.github/workflows/` 自动执行 `cargo test`、`flutter analyze` 与 `flutter test`。
+- **Android TV（`feat/android-tv-native` / Phase 2）**：构建前需从本地安全位置补齐 `key.properties`、`rwplayer-release.jks` 与双 ABI `libcore_proxy.so`（已由 `.gitignore` 忽略）。
+- **移动端（Phase 3）**：在 `app/lib/ui/mobile/` 实现触控适配与弱网重连；按需评估画中画、CUE 分轨。
+
+## 硬性约束
+1. 严守 [PLAN.md](./PLAN.md) 5 条协议红线（有界分片、EOF 尾片分离、禁用自动重定向、净化请求头、IPv4 优先）。
+2. 数据彻底本地独立，不引入第三方账号或云端记录同步；导出包仅含连接信息与可选索引配置。
+3. 修改 `core-proxy/src/lib.rs` 或 `config.rs` 时，同步更新 `app/lib/core/network/proxy_bridge.dart` 与 `app/lib/models/source_config.dart`。
+4. UI 改动以 `rw_theme_tokens.dart` 与 `rw_glass.dart` 为真源，保持单一 OpenList 连接模型。
+5. 改 bug 或行为前先复现再修改，交付前必须实际运行相关分析/测试。

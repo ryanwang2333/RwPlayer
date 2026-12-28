@@ -32,6 +32,10 @@ Thumbs.db
 *.enc
 *.local.json
 .env
+*.jks
+key.properties
+*.apk
+releases/
 
 # Bundled Windows libmpv binaries
 tools/mpv-win64/

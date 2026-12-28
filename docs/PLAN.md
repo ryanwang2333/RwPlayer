@@ -1,7 +1,7 @@
 # RW Player — 架构设计与技术规范
 
 > 定位：面向单一 OpenList 302 直连的轻量、隐私优先跨平台影音与无损音乐播放器（Windows / Android TV / Mobile）。  
-> 产品概览与构建步骤见 [README.md](./README.md) · 当前工程状态与交接清单见 [HANDOFF.md](./HANDOFF.md)。
+> 产品概览与构建步骤见 [../README.md](../README.md) · 目录与文件索引见 [../INDEX.md](../INDEX.md) · 当前工程状态与交接清单见 [./HANDOFF.md](./HANDOFF.md)。
 
 ---
 
@@ -167,12 +167,10 @@ RwPlayer 不强绑定任何后端服务。若需自建自动化索引服务，�
 
 ---
 
-## 7. 分阶段路线与验收标准
+## 7. 路线图
 
-- **Phase 0（已完成）**：`core-proxy` 协议探测与 CLI 验证（有界分片、EOF 主尾分离、302 净化、IPv4 优先）。
-- **Phase 1（已完成）**：Windows 基础播放器链路（OpenList API、加密存储、`libmpv` 内嵌、字幕匹配、诊断浮层）。
-- **Phase 1.5（已完成）**：桌面端 UI 体系重构、单一 OpenList 模型、无边框窗口与 `mpv_kit_video` 零拷贝播控。
-- **Phase 1.6（已完成）**：只读海报墙（`rw_catalog.json` v1）、三步自动发现、ETag 同步、详情页与连载多季状态展示。
-- **Phase 1.7（已完成）**：轻量无损音乐库、双层本地缓存（标签/封面/歌词 + 1 GB LRU 音频）、贴底播控与可滑入详情页、收藏海报墙化与数据重置。
-- **Phase 2（规划中）**：Android TV 大屏端 — 交叉编译 `libcore_proxy.so`、原生 `Media3` 硬解与 HDR/杜比视界通路、D-Pad 遥控器焦点界面、局域网扫码配对与 `LEANBACK_LAUNCHER`。
-- **Phase 3（规划中）**：移动端适配 — 响应式触控布局、手势控制与弱网/切网平滑重连；按需评估画中画、CUE 分轨等远期特性。
+| 阶段 | 目标 | 状态 |
+| --- | --- | --- |
+| Phase 0–1.7 | `core-proxy`、Windows 桌面端零拷贝播控、只读海报墙、无损音乐库与双层缓存 | 已完成 |
+| Phase 2 | Android TV 大屏端（`Media3` 硬解、HDR/杜比视界、遥控器焦点、扫码配对） | 独立分支 `feat/android-tv-native` |
+| Phase 3 | 移动端触控适配、弱网重连与远期扩展（画中画、CUE 分轨） | 规划中 |
