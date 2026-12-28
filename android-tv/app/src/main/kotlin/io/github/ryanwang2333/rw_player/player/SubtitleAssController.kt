@@ -18,12 +18,13 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
-import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.text.SubtitleParser
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
 import io.github.peerless2012.ass.media.extractor.AssMatroskaExtractor
-import io.github.peerless2012.ass.media.kt.withAssMkvSupport
 import io.github.peerless2012.ass.media.kt.withAssSupport
 import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
@@ -31,15 +32,19 @@ import io.github.peerless2012.ass.media.widget.AssSubtitleView
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 基于 `ass-media:0.5.1`（libass）的 ASS 特效字幕控制器。
- * - 强制使用 `AssRenderType.OVERLAY_CANVAS` 独立叠层渲染，避免破坏底层 4K HDR / Dolby Vision 硬件图层；
- * - 缓存上限随 `memoryTier` 联动：`low = 20 MB`、`standard = 24 MB`、`high = 32 MB`；
+ * 基于 `ass-media:0.6.0-rc01`（libass）的 ASS 特效字幕控制器。
+ * - API ≥ 29 默认使用 `AssRenderType.OVERLAY_OPEN_GL`，API ≤ 28 保留 `OVERLAY_CANVAS`（均不破坏 HDR/DV 直通）；
+ * - 缓存上限随有效 `memoryTier` 联动：`low = 64 MB`、`standard = 96 MB`、`high = 128 MB`；
  * - 渲染像素上限设为 1080p（`1920 * 1080`）；
- * - 三级 CJK 字体回退：MKV 内嵌附件 → `<filesDir>/fonts` 私有兜底目录 → `/system/fonts` & `/product/fonts`；
- * - **全链路熔断保护**：任何阶段（初始化、View 创建、Renderer 工厂、Extractor 打开 MKV、attachPlayer、字体加载）
- *   发生异常或 `LinkageError` 时，记录日志并自动安全降级为纯 Media3 标准播放，绝不允许拖垮 `PlayerActivity`。
+ * - 三级 CJK 字体回退：MKV 内嵌附件（由 `0.6.0-rc01` 原生 `AssMatroskaExtractor` 缓冲读取并注册）
+ *   → App 内置 `assets/fonts/NotoSansSC-Regular.otf`（SIL OFL 1.1）
+ *   → `<filesDir>/fonts` 私有目录与系统 `/system/fonts`、`/product/fonts`、`/system_ext/fonts`、`/vendor/fonts`；
+ * - **完整 `ExtractorsFactory` 转发**：透传 `createExtractors(uri, responseHeaders)`、
+ *   `setSubtitleParserFactory(...)` 与 `experimentalSetTextTrackTranscodingEnabled(...)`；
+ * - **全链路熔断保护与完整堆栈日志**：任何异常均记录 `Log.e` 完整堆栈并写入 `lastDegradeReason`，绝不静默吞错。
  */
 @OptIn(UnstableApi::class)
 class SubtitleAssController(
@@ -49,12 +54,14 @@ class SubtitleAssController(
     companion object {
         private const val TAG = "SubtitleAssController"
         private const val DEFAULT_GLYPH_SIZE = 10_000
-        private const val LOW_CACHE_MB = 20
-        private const val STD_CACHE_MB = 24
-        private const val HIGH_CACHE_MB = 32
+        private const val LOW_CACHE_MB = 64
+        private const val STD_CACHE_MB = 96
+        private const val HIGH_CACHE_MB = 128
         private const val MAX_RENDER_PIXELS_1080P = 1920 * 1080
         private const val MAX_FALLBACK_FONT_BYTES_LOW = 48L * 1024L * 1024L
         private const val MAX_FALLBACK_FONT_BYTES = 64L * 1024L * 1024L
+        private const val BUNDLED_SC_FONT_ASSET = "fonts/NotoSansSC-Regular.otf"
+        private const val BUNDLED_SC_FONT_NAME = "NotoSansSC-Regular.otf"
 
         private val SYSTEM_FONT_DIRS = listOf(
             File("/system/fonts"),
@@ -79,9 +86,14 @@ class SubtitleAssController(
         )
 
         @Volatile
+        private var cachedBundledFont: Pair<String, ByteArray>? = null
+
+        @Volatile
         private var cachedSystemFonts: List<Pair<String, ByteArray>>? = null
 
-        private val BUILTIN_ASS_FONT_MIMES = setOf(
+        // 与 ass-media:0.6.0-rc01 AssMatroskaExtractor.fontMimeTypes 保持一致（用于内封字体统计与日志）
+        private val KNOWN_ASS_FONT_MIMES = setOf(
+            "font/collection",
             "font/ttf",
             "font/otf",
             "font/sfnt",
@@ -91,17 +103,12 @@ class SubtitleAssController(
             "application/font-woff",
             "application/x-truetype-font",
             "application/vnd.ms-opentype",
+            "application/x-font",
             "application/x-font-ttf",
+            "application/x-font-otf",
         )
 
-        private val EXTRA_FONT_EXTENSIONS = listOf(".ttf", ".otf", ".ttc", ".woff", ".woff2")
-
-        private val EXTRA_FONT_MIMES = setOf(
-            "application/x-font-opentype",
-            "application/font-ttf",
-            "font/collection",
-            "application/x-font-truetype",
-        )
+        private val KNOWN_ASS_FONT_EXTENSIONS = listOf(".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2")
 
         val LOCAL_PROXY_HTTP_HEADERS: Map<String, String> = mapOf(
             // 本地回环代理禁用 HTTP/1.1 Keep-Alive，规避 Android DefaultHttpDataSource
@@ -110,16 +117,13 @@ class SubtitleAssController(
         )
 
         /**
-         * 判断 MKV 附件是否为 `ass-media:0.5.1` 内置白名单漏掉的字体文件
-         * （含大写 MIME、缺失 MIME 与 `application/octet-stream` + 字体后缀）。
+         * 判断 MKV 附件是否为字体文件（用于统计内封字体数量及扩展兜底判断）。
          */
-        fun isExtraFontAttachment(fileName: String?, mimeType: String?): Boolean {
-            val rawMime = mimeType?.trim().orEmpty()
-            if (rawMime in BUILTIN_ASS_FONT_MIMES) return false
-            val lowerMime = rawMime.lowercase(Locale.US)
-            if (lowerMime in BUILTIN_ASS_FONT_MIMES || lowerMime in EXTRA_FONT_MIMES) return true
+        fun isFontAttachment(fileName: String?, mimeType: String?): Boolean {
+            val lowerMime = mimeType?.trim()?.lowercase(Locale.US).orEmpty()
+            if (lowerMime in KNOWN_ASS_FONT_MIMES) return true
             val lowerName = fileName?.trim()?.lowercase(Locale.US).orEmpty()
-            if (lowerName.isNotEmpty() && EXTRA_FONT_EXTENSIONS.any { lowerName.endsWith(it) }) {
+            if (lowerName.isNotEmpty() && KNOWN_ASS_FONT_EXTENSIONS.any { lowerName.endsWith(it) }) {
                 if (lowerMime.isEmpty() || lowerMime == "application/octet-stream" || lowerMime.startsWith("font/")) {
                     return true
                 }
@@ -128,10 +132,46 @@ class SubtitleAssController(
         }
 
         /**
-         * 在应用启动期后台预热系统 CJK 字体缓存，确保打开播放器时零 I/O 且早于 `createTrack()` 注册。
+         * 判断字幕轨是否为蓝光 PGS 图形字幕（兼容提取期转码为 `application/x-media3-cues`）。
          */
-        fun prewarmSystemFontsAsync(memoryTier: String = "standard") {
-            if (cachedSystemFonts != null) return
+        fun isPgsSubtitleFormat(
+            sampleMimeType: String?,
+            codecs: String?,
+        ): Boolean {
+            val sample = sampleMimeType?.trim()?.lowercase(Locale.US).orEmpty()
+            val codec = codecs?.trim()?.lowercase(Locale.US).orEmpty()
+            if (sample == MimeTypes.APPLICATION_PGS || codec == MimeTypes.APPLICATION_PGS) return true
+            return sample == MimeTypes.APPLICATION_MEDIA3_CUES && codec.contains("pgs")
+        }
+
+        /**
+         * 判断字幕轨是否为 ASS/SSA（同时检查 `sampleMimeType` 与 `codecs`，兼容 Media3 提取期转码为
+         * `application/x-media3-cues` 时真实 MIME 被移至 `codecs` 的情况）。
+         */
+        fun isAssSubtitleFormat(
+            sampleMimeType: String?,
+            codecs: String?,
+            label: String? = null,
+        ): Boolean {
+            val sample = sampleMimeType?.trim()?.lowercase(Locale.US).orEmpty()
+            val codec = codecs?.trim()?.lowercase(Locale.US).orEmpty()
+            val name = label?.trim()?.lowercase(Locale.US).orEmpty()
+            if (sample == MimeTypes.TEXT_SSA || sample.contains("ssa") || sample.contains("ass")) return true
+            if (codec == MimeTypes.TEXT_SSA || codec.contains("ssa") || codec.contains("ass")) return true
+            if (sample == MimeTypes.APPLICATION_MEDIA3_CUES && (codec.contains("ssa") || codec.contains("ass"))) {
+                return true
+            }
+            if (name.endsWith(".ass") || name.endsWith(".ssa")) return true
+            return false
+        }
+
+        /**
+         * 在应用启动期后台预热内置 `NotoSansSC-Regular.otf` 与系统 CJK 字体缓存，
+         * 确保打开播放器时零 I/O 且在 `createTrack()` 之前完成注册。
+         */
+        fun prewarmFontsAsync(context: Context, memoryTier: String = "standard") {
+            val appContext = context.applicationContext
+            if (cachedBundledFont != null && cachedSystemFonts != null) return
             val limitBytes = if (memoryTier.trim().lowercase(Locale.US) == "low") {
                 MAX_FALLBACK_FONT_BYTES_LOW
             } else {
@@ -139,19 +179,34 @@ class SubtitleAssController(
             }
             Thread(
                 {
-                    if (cachedSystemFonts != null) return@Thread
-                    runCatching {
-                        val loaded = findBestSystemCjkFonts(limitBytes, maxCount = 2).mapNotNull { f ->
-                            runCatching {
-                                val bytes = f.readBytes()
-                                if (bytes.isNotEmpty()) f.name to bytes else null
-                            }.getOrNull()
+                    if (cachedBundledFont == null) {
+                        runCatching {
+                            val bytes = appContext.assets.open(BUNDLED_SC_FONT_ASSET).use { it.readBytes() }
+                            if (bytes.isNotEmpty()) {
+                                cachedBundledFont = BUNDLED_SC_FONT_NAME to bytes
+                                Log.i(TAG, "Prewarmed bundled font: $BUNDLED_SC_FONT_NAME (${bytes.size} bytes)")
+                            }
+                        }.onFailure { err ->
+                            Log.e(TAG, "Failed to prewarm bundled font $BUNDLED_SC_FONT_ASSET", err)
                         }
-                        if (loaded.isNotEmpty()) {
-                            cachedSystemFonts = loaded
+                    }
+                    if (cachedSystemFonts == null) {
+                        runCatching {
+                            val loaded = findBestSystemCjkFonts(limitBytes, maxCount = 2).mapNotNull { f ->
+                                runCatching {
+                                    val bytes = f.readBytes()
+                                    if (bytes.isNotEmpty()) f.name to bytes else null
+                                }.onFailure { err ->
+                                    Log.w(TAG, "Failed reading system font ${f.absolutePath}: ${err.message}")
+                                }.getOrNull()
+                            }
+                            if (loaded.isNotEmpty()) {
+                                cachedSystemFonts = loaded
+                                Log.i(TAG, "Prewarmed ${loaded.size} system CJK font(s): ${loaded.joinToString { it.first }}")
+                            }
+                        }.onFailure { err ->
+                            Log.e(TAG, "prewarmFontsAsync system scan failed", err)
                         }
-                    }.onFailure { err ->
-                        Log.w(TAG, "prewarmSystemFontsAsync ignored: ${err.message}")
                     }
                 },
                 "rw-ass-font-prewarm",
@@ -209,6 +264,10 @@ class SubtitleAssController(
     private val released = AtomicBoolean(false)
     private val handlerLock = Any()
 
+    private val embeddedFontsCount = AtomicInteger(0)
+    private val bundledFontsCount = AtomicInteger(0)
+    private val systemFontsCount = AtomicInteger(0)
+
     @Volatile
     var lastDegradeReason: String? = null
         private set
@@ -217,7 +276,7 @@ class SubtitleAssController(
         get() = assDisabled.get()
 
     private var assHandler: AssHandler? = null
-    private var subtitleParserFactory: AssSubtitleParserFactory? = null
+    private var subtitleParserFactory: SubtitleParser.Factory? = null
     private var activeRenderType: AssRenderType = resolvePreferredRenderType()
 
     val activePipelineLabel: String
@@ -226,6 +285,18 @@ class SubtitleAssController(
             activeRenderType == AssRenderType.OVERLAY_OPEN_GL -> "ASS(OpenGL)"
             else -> "ASS(Canvas)"
         }
+
+    fun buildLibassStatsSummary(): String {
+        val emb = embeddedFontsCount.get()
+        val bun = bundledFontsCount.get()
+        val sys = systemFontsCount.get()
+        val degradeText = if (assDisabled.get()) {
+            "是（${lastDegradeReason ?: "unknown"}）"
+        } else {
+            "否"
+        }
+        return "字体: 内封 $emb / 内置 $bun / 系统 $sys · 降级: $degradeText"
+    }
 
     init {
         if (forceStandardMode) {
@@ -244,7 +315,12 @@ class SubtitleAssController(
                     ),
                 )
                 assHandler = handler
-                subtitleParserFactory = AssSubtitleParserFactory(handler)
+                subtitleParserFactory = RwSubtitleParserFactory.wrap(AssSubtitleParserFactory(handler))
+                Log.i(
+                    TAG,
+                    "Initialized AssHandler (0.6.0-rc01): renderType=$chosenRenderType, " +
+                        "glyphSize=$DEFAULT_GLYPH_SIZE, cacheSize=${cacheSizeMb}MB, maxRenderPixels=$MAX_RENDER_PIXELS_1080P",
+                )
             }.onFailure { err ->
                 degrade("init", err)
             }
@@ -257,13 +333,13 @@ class SubtitleAssController(
             lastDegradeReason = "[$stage] $summary"
             Log.e(TAG, "ASS subtitle degraded at stage=$stage: $summary", error)
         } else {
-            Log.w(TAG, "ASS subtitle error after degrade at stage=$stage: $summary")
+            Log.w(TAG, "ASS subtitle error after degrade at stage=$stage: $summary", error)
         }
     }
 
     /**
      * 构造带 Jellyfin FFmpeg 扩展音频软解（`EXTENSION_RENDERER_MODE_ON`，严禁 `PREFER`）
-     * 与可选 `ass-media` 支持的 `RenderersFactory`（失败自动降级纯 Media3）。
+     * 与可选 `ass-media` 支持的 `RenderersFactory`（失败记录完整堆栈并自动降级纯 Media3）。
      */
     fun createRenderersFactory(
         context: Context,
@@ -325,8 +401,10 @@ class SubtitleAssController(
     }
 
     /**
-     * 构造带 `AssMatroskaExtractor` 的 `MediaSource.Factory`；
-     * 若 `createExtractors()` 时因反射/Media3 版本差异失败，立即降级回标准 `DefaultExtractorsFactory`。
+     * 构造完整转发的 `MediaSource.Factory`：
+     * - 显式转发 `createExtractors(uri, responseHeaders)`、`setSubtitleParserFactory(...)` 与
+     *   `experimentalSetTextTrackTranscodingEnabled(...)`，绝不吞掉配置或 URI/Header 嗅探信息；
+     * - 仅在构造异常时打印完整 `Log.e` 堆栈并写入 `lastDegradeReason`。
      */
     fun createMediaSourceFactory(context: Context): MediaSource.Factory {
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -341,58 +419,53 @@ class SubtitleAssController(
         val parserFactory = subtitleParserFactory
 
         if (assDisabled.get() || handler == null || parserFactory == null) {
+            val pgsOnlyFactory = RwSubtitleParserFactory.wrap(DefaultSubtitleParserFactory())
+            fallbackExtractors.setSubtitleParserFactory(pgsOnlyFactory)
             return DefaultMediaSourceFactory(dataSourceFactory, fallbackExtractors)
+                .setSubtitleParserFactory(pgsOnlyFactory)
         }
 
-        val assExtractors = runCatching {
-            val baseAssFactory = DefaultExtractorsFactory().withAssMkvSupport(parserFactory, handler)
-            ExtractorsFactory {
-                baseAssFactory.createExtractors().map { ext ->
-                    if (ext.javaClass == AssMatroskaExtractor::class.java) {
-                        RwAssMatroskaExtractor(parserFactory, handler)
-                    } else {
-                        ext
-                    }
-                }.toTypedArray()
+        val baseAssExtractors = DefaultExtractorsFactory()
+        val forwardingExtractorsFactory = object : ExtractorsFactory {
+            @Suppress("DEPRECATION")
+            @OptIn(androidx.media3.common.util.ExperimentalApi::class)
+            override fun experimentalSetTextTrackTranscodingEnabled(
+                textTrackTranscodingEnabled: Boolean,
+            ): ExtractorsFactory {
+                baseAssExtractors.setTextTrackTranscodingEnabled(textTrackTranscodingEnabled)
+                fallbackExtractors.setTextTrackTranscodingEnabled(textTrackTranscodingEnabled)
+                Log.i(TAG, "ExtractorsFactory.experimentalSetTextTrackTranscodingEnabled($textTrackTranscodingEnabled)")
+                return this
             }
-        }.onFailure { err ->
-            degrade("withAssMkvSupport", err)
-        }.getOrNull()
 
-        val safeExtractorsFactory = if (assExtractors != null) {
-            object : ExtractorsFactory {
-                override fun createExtractors(): Array<Extractor> {
-                    if (assDisabled.get()) {
-                        return fallbackExtractors.createExtractors()
-                    }
-                    return runCatching {
-                        assExtractors.createExtractors()
-                    }.getOrElse { err ->
-                        degrade("createExtractors", err)
-                        fallbackExtractors.createExtractors()
-                    }
-                }
-
-                override fun createExtractors(
-                    uri: Uri,
-                    responseHeaders: Map<String, List<String>>,
-                ): Array<Extractor> {
-                    if (assDisabled.get()) {
-                        return fallbackExtractors.createExtractors(uri, responseHeaders)
-                    }
-                    return runCatching {
-                        assExtractors.createExtractors(uri, responseHeaders)
-                    }.getOrElse { err ->
-                        degrade("createExtractors(uri)", err)
-                        fallbackExtractors.createExtractors(uri, responseHeaders)
-                    }
-                }
+            override fun setSubtitleParserFactory(
+                subtitleParserFactory: SubtitleParser.Factory,
+            ): ExtractorsFactory {
+                val wrapped = RwSubtitleParserFactory.wrap(subtitleParserFactory)
+                baseAssExtractors.setSubtitleParserFactory(wrapped)
+                fallbackExtractors.setSubtitleParserFactory(wrapped)
+                Log.i(TAG, "ExtractorsFactory.setSubtitleParserFactory(${wrapped.javaClass.simpleName})")
+                return this
             }
-        } else {
-            fallbackExtractors
+
+            override fun createExtractors(): Array<Extractor> =
+                wrapMatroskaExtractor(baseAssExtractors.createExtractors(), handler, parserFactory, fallbackExtractors)
+
+            override fun createExtractors(
+                uri: Uri,
+                responseHeaders: Map<String, List<String>>,
+            ): Array<Extractor> =
+                wrapMatroskaExtractor(
+                    baseAssExtractors.createExtractors(uri, responseHeaders),
+                    handler,
+                    parserFactory,
+                    fallbackExtractors,
+                    uri,
+                    responseHeaders,
+                )
         }
 
-        val msFactory = DefaultMediaSourceFactory(dataSourceFactory, safeExtractorsFactory)
+        val msFactory = DefaultMediaSourceFactory(dataSourceFactory, forwardingExtractorsFactory)
         if (!assDisabled.get()) {
             runCatching {
                 msFactory.setSubtitleParserFactory(parserFactory)
@@ -403,8 +476,44 @@ class SubtitleAssController(
         return msFactory
     }
 
+    private fun wrapMatroskaExtractor(
+        rawExtractors: Array<Extractor>,
+        handler: AssHandler,
+        parserFactory: SubtitleParser.Factory,
+        fallbackExtractors: DefaultExtractorsFactory,
+        uri: Uri? = null,
+        responseHeaders: Map<String, List<String>>? = null,
+    ): Array<Extractor> {
+        if (assDisabled.get()) {
+            return if (uri != null && responseHeaders != null) {
+                fallbackExtractors.createExtractors(uri, responseHeaders)
+            } else {
+                fallbackExtractors.createExtractors()
+            }
+        }
+        return runCatching {
+            rawExtractors.map { ext ->
+                if (ext is MatroskaExtractor && ext !is AssMatroskaExtractor) {
+                    // AssPlayerKt.withAssMkvSupport 默认传 flags = 0（与 DefaultExtractorsFactory 默认 matroskaFlags 一致）
+                    ObservingAssMatroskaExtractor(parserFactory, handler) { count ->
+                        embeddedFontsCount.set(count)
+                    }
+                } else {
+                    ext
+                }
+            }.toTypedArray()
+        }.getOrElse { err ->
+            degrade("wrapMatroskaExtractor", err)
+            if (uri != null && responseHeaders != null) {
+                fallbackExtractors.createExtractors(uri, responseHeaders)
+            } else {
+                fallbackExtractors.createExtractors()
+            }
+        }
+    }
+
     /**
-     * 创建独立于视频 SurfaceView 之上的 ASS Canvas 叠层视图（失败返回透明占位 View）。
+     * 创建独立于视频 SurfaceView 之上的 ASS 叠层视图（失败返回透明占位 View）。
      */
     fun createSubtitleView(context: Context): View {
         val handler = assHandler
@@ -431,8 +540,8 @@ class SubtitleAssController(
 
     /**
      * 补调 `AssRender.setStorageSize(width, height)`：
-     * `ass-media:0.5.1` 的 `AssHandler.onVideoSizeChanged` 仅更新了字段而未同步 `render.setStorageSize`，
-     * 导致字幕轨早于视频分辨率就绪时特效字幕错位。
+     * `ass-media:0.6.0-rc01` 的 `AssHandler.onVideoSizeChanged` 仍仅更新字段而未同步 `render.setStorageSize`，
+     * 需在视频尺寸变化时主动同步以防特效字幕错位。
      */
     fun syncVideoSize(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
@@ -452,52 +561,85 @@ class SubtitleAssController(
     }
 
     /**
-     * 在后台线程异步加载私有兜底与系统 CJK 字体（不阻塞首帧起播，文件缺失或异常安全跳过）。
-     * 已放宽至 48/64 MB 以完整兼容 Android TV 的 `NotoSansCJK-Regular.ttc`。
+     * 注册兜底字体：
+     * 1. 内置 `assets/fonts/NotoSansSC-Regular.otf`（预热命中则同步零 I/O 注册，保证早于 `createTrack()`）；
+     * 2. `<filesDir>/fonts` 私有兜底字体与系统 CJK 字体（不阻塞首帧起播，文件缺失或异常打印日志并跳过）。
+     * MKV 内封字体由 `AssMatroskaExtractor` 单独提取并优先参与字形匹配。
      */
     fun loadFallbackFontsAsync(context: Context) {
         if (released.get() || assDisabled.get() || assHandler == null) return
         val appContext = context.applicationContext
-        val prewarmed = cachedSystemFonts
-        if (prewarmed != null) {
-            for ((name, bytes) in prewarmed) {
-                addFontBytesSafely(name, bytes)
+
+        val prewarmedBundled = cachedBundledFont
+        if (prewarmedBundled != null) {
+            if (addFontBytesSafely(prewarmedBundled.first, prewarmedBundled.second)) {
+                bundledFontsCount.set(1)
             }
-            // 私有目录仍异步补充（通常为空）
-            val privateFontsDir = File(appContext.filesDir, "fonts")
-            if (!privateFontsDir.isDirectory) return
         }
+        val prewarmedSys = cachedSystemFonts
+        if (prewarmedSys != null) {
+            var added = 0
+            for ((name, bytes) in prewarmedSys) {
+                if (addFontBytesSafely(name, bytes)) added++
+            }
+            systemFontsCount.set(added)
+        }
+
+        val needBundled = prewarmedBundled == null
+        val needSystem = prewarmedSys == null
+        val privateFontsDir = File(appContext.filesDir, "fonts")
+        val hasPrivate = privateFontsDir.isDirectory
+        if (!needBundled && !needSystem && !hasPrivate) return
+
         Thread(
             {
                 if (released.get() || assDisabled.get()) return@Thread
                 runCatching {
-                    val privateFontsDir = File(appContext.filesDir, "fonts")
-                    if (privateFontsDir.isDirectory) {
+                    if (needBundled) {
+                        val bundled = cachedBundledFont ?: runCatching {
+                            val bytes = appContext.assets.open(BUNDLED_SC_FONT_ASSET).use { it.readBytes() }
+                            if (bytes.isNotEmpty()) (BUNDLED_SC_FONT_NAME to bytes).also { cachedBundledFont = it } else null
+                        }.onFailure { err ->
+                            Log.e(TAG, "Failed to load bundled font $BUNDLED_SC_FONT_ASSET", err)
+                        }.getOrNull()
+                        if (bundled != null && !released.get() && !assDisabled.get()) {
+                            if (addFontBytesSafely(bundled.first, bundled.second)) {
+                                bundledFontsCount.set(1)
+                                Log.i(TAG, "Registered bundled font: ${bundled.first} (${bundled.second.size} bytes)")
+                            }
+                        }
+                    }
+
+                    var sysCount = systemFontsCount.get()
+                    if (hasPrivate) {
                         val privateFonts = privateFontsDir.listFiles()
                             ?.filter { isSupportedFontFile(it) && it.length() in 1..maxFallbackFontBytes }
                             ?.sortedBy { it.name.lowercase() }
                             .orEmpty()
                         for (file in privateFonts.take(2)) {
                             if (released.get() || assDisabled.get()) return@Thread
-                            loadFontFileSafely(file)
+                            if (loadFontFileSafely(file)) sysCount++
                         }
                     }
 
-                    if (cachedSystemFonts == null) {
+                    if (needSystem && cachedSystemFonts == null) {
                         val sysFonts = findBestSystemCjkFonts(maxFallbackFontBytes, maxCount = 2).mapNotNull { f ->
                             runCatching {
                                 val bytes = f.readBytes()
                                 if (bytes.isNotEmpty()) f.name to bytes else null
+                            }.onFailure { err ->
+                                Log.w(TAG, "Failed reading system font ${f.absolutePath}: ${err.message}")
                             }.getOrNull()
                         }
                         if (sysFonts.isNotEmpty()) {
                             cachedSystemFonts = sysFonts
                             for ((name, bytes) in sysFonts) {
                                 if (released.get() || assDisabled.get()) return@Thread
-                                addFontBytesSafely(name, bytes)
+                                if (addFontBytesSafely(name, bytes)) sysCount++
                             }
                         }
                     }
+                    systemFontsCount.set(sysCount)
                 }.onFailure { err ->
                     degrade("loadFallbackFontsAsync", err)
                 }
@@ -515,30 +657,31 @@ class SubtitleAssController(
         return name.endsWith(".ttf") || name.endsWith(".otf") || name.endsWith(".ttc")
     }
 
-    private fun addFontBytesSafely(name: String, bytes: ByteArray) {
-        if (bytes.isEmpty() || released.get() || assDisabled.get()) return
-        runCatching {
+    private fun addFontBytesSafely(name: String, bytes: ByteArray): Boolean {
+        if (bytes.isEmpty() || released.get() || assDisabled.get()) return false
+        return runCatching {
             synchronized(handlerLock) {
                 val handler = assHandler
                 if (handler != null && !released.get() && !assDisabled.get()) {
                     handler.addFont(name, bytes)
+                    true
+                } else {
+                    false
                 }
             }
         }.onFailure { err ->
-            Log.w(TAG, "Failed to register fallback font $name: ${err.message}")
-        }
+            Log.e(TAG, "Failed to register fallback font $name", err)
+        }.getOrDefault(false)
     }
 
-    private fun loadFontFileSafely(file: File) {
-        runCatching {
-            if (released.get() || assDisabled.get()) return
-            if (file.length() > maxFallbackFontBytes) return
-            val bytes = file.readBytes()
-            addFontBytesSafely(file.name, bytes)
-        }.onFailure { err ->
-            Log.w(TAG, "Failed to load fallback font ${file.name}: ${err.message}")
-        }
-    }
+    private fun loadFontFileSafely(file: File): Boolean = runCatching {
+        if (released.get() || assDisabled.get()) return false
+        if (file.length() > maxFallbackFontBytes) return false
+        val bytes = file.readBytes()
+        addFontBytesSafely(file.name, bytes)
+    }.onFailure { err ->
+        Log.e(TAG, "Failed to load fallback font ${file.name}", err)
+    }.getOrDefault(false)
 
     fun release() {
         if (released.compareAndSet(false, true)) {
@@ -560,17 +703,19 @@ class SubtitleAssController(
 }
 
 /**
- * 扩展 `AssMatroskaExtractor`：补齐 `ass-media:0.5.1` 漏掉的字体附件 MIME 类型
- * （大小写兼容、`application/x-font-opentype`、`application/font-ttf`、`font/collection`
- * 及 `application/octet-stream` + `.ttf/.otf/.ttc/.woff/.woff2` 后缀），避免内嵌中文字体被静默跳过。
+ * 轻量观测包装：`ass-media:0.6.0-rc01` 的 `AssMatroskaExtractor` 已原生支持
+ * `currentAttachmentData` 延迟提交与 13 种字体 MIME + `.ttf/.otf/.ttc/.otc` 后缀兜底，
+ * 本子类仅观测并计数 MKV 内封字体，**绝不拦截 `binaryElement()`** 以免破坏原生缓冲逻辑。
  */
 @OptIn(UnstableApi::class)
-private class RwAssMatroskaExtractor(
-    subtitleParserFactory: androidx.media3.extractor.text.SubtitleParser.Factory,
-    private val assHandler: AssHandler,
+private class ObservingAssMatroskaExtractor(
+    subtitleParserFactory: SubtitleParser.Factory,
+    assHandler: AssHandler,
+    private val onEmbeddedFontCountChanged: (Int) -> Unit,
 ) : AssMatroskaExtractor(subtitleParserFactory, assHandler, 0) {
     private var lastAttachmentName: String? = null
     private var lastAttachmentMime: String? = null
+    private var observedCount: Int = 0
 
     override fun startMasterElement(id: Int, contentPosition: Long, contentSize: Long) {
         if (id == ID_ATTACHED_FILE) {
@@ -578,14 +723,6 @@ private class RwAssMatroskaExtractor(
             lastAttachmentMime = null
         }
         super.startMasterElement(id, contentPosition, contentSize)
-    }
-
-    override fun endMasterElement(id: Int) {
-        if (id == ID_ATTACHED_FILE) {
-            lastAttachmentName = null
-            lastAttachmentMime = null
-        }
-        super.endMasterElement(id)
     }
 
     override fun stringElement(id: Int, value: String) {
@@ -596,17 +733,19 @@ private class RwAssMatroskaExtractor(
         super.stringElement(id, value)
     }
 
-    override fun binaryElement(id: Int, contentSize: Int, input: ExtractorInput) {
-        if (id == ID_FILE_DATA &&
-            contentSize > 0 &&
-            SubtitleAssController.isExtraFontAttachment(lastAttachmentName, lastAttachmentMime)
-        ) {
-            val data = ByteArray(contentSize)
-            input.readFully(data, 0, contentSize)
-            val fontName = lastAttachmentName?.takeIf { it.isNotBlank() } ?: "embedded_font.ttf"
-            assHandler.addFont(fontName, data)
-            return
+    override fun endMasterElement(id: Int) {
+        if (id == ID_ATTACHED_FILE) {
+            if (SubtitleAssController.isFontAttachment(lastAttachmentName, lastAttachmentMime)) {
+                observedCount++
+                onEmbeddedFontCountChanged(observedCount)
+                Log.i(
+                    "SubtitleAssController",
+                    "Observed MKV embedded font #$observedCount: name=$lastAttachmentName, mime=$lastAttachmentMime",
+                )
+            }
+            lastAttachmentName = null
+            lastAttachmentMime = null
         }
-        super.binaryElement(id, contentSize, input)
+        super.endMasterElement(id)
     }
 }

@@ -590,6 +590,11 @@ private fun PlaybackStatsCard(state: PlayerOverlayState) {
         Text("寻址模式：${state.seekModeLabel} · 丢帧 ${state.droppedFrames}", color = OvInkMuted, fontSize = 11.sp)
         Text("缓冲：档位 ${state.memoryTier} · Exo ${state.cacheMb} MB", color = OvInkMuted, fontSize = 11.sp)
         Text("模式：HDR ${state.hdrMode} · AFR ${state.afrMode}", color = OvInkMuted, fontSize = 11.sp)
+        Text("字幕引擎：${state.subtitleEngineLabel}", color = OvAccent, fontSize = 11.sp)
+        Text("字幕轨：${state.subtitleTrackFormatSummary}", color = OvInkSub, fontSize = 11.sp)
+        if (state.subtitleLibassSummary.isNotBlank()) {
+            Text("libass：${state.subtitleLibassSummary}", color = OvInkMuted, fontSize = 11.sp)
+        }
         if (state.proxyTelemetrySummary.isNotBlank()) {
             Text("代理：${state.proxyTelemetrySummary}", color = OvAccent, fontSize = 11.sp)
         }

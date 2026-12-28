@@ -52,6 +52,7 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import io.github.ryanwang2333.rw_player.data.AppSettings
 import io.github.ryanwang2333.rw_player.data.OpenListClient
@@ -133,6 +134,21 @@ class PlayerActivity : ComponentActivity() {
         private const val LOW_MEM_BUFFER_BYTES = 64 * 1024 * 1024
         private const val STD_MEM_BUFFER_BYTES = 96 * 1024 * 1024
         private const val HIGH_MEM_BUFFER_BYTES = 128 * 1024 * 1024
+        private const val CINEMA_SUBTITLE_BOTTOM_PADDING_FRACTION = 0.06f
+
+        /**
+         * 现代影院风文本字幕样式（仅作用于文本字幕，不影响 PGS 位图字幕）：
+         * 白字、全透明背景、全透明窗口、清晰黑色描边，不跟随系统 CaptioningManager 黑底默认值。
+         * 采用工厂函数而非伴生对象静态字段，避免纯 JVM 单测加载 `PlayerActivity` 时触发 Android `CaptionStyleCompat`/`Typeface` 桩异常。
+         */
+        fun createCinemaCaptionStyle(): CaptionStyleCompat = CaptionStyleCompat(
+            Color.WHITE,
+            Color.TRANSPARENT,
+            Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            Color.BLACK,
+            Typeface.SANS_SERIF,
+        )
 
         @Suppress("DEPRECATION")
         fun readLongExtraSafely(intent: Intent?, key: String, defaultValue: Long = 0L): Long {
@@ -247,6 +263,9 @@ class PlayerActivity : ComponentActivity() {
     private var hasClosed: Boolean = false
     private var wasPlayingBeforePause: Boolean = false
     private var isCurrentSubtitleAss: Boolean = false
+    private var currentSubSampleMime: String = ""
+    private var currentSubCodecs: String = ""
+    private var currentSubLabel: String = ""
     private var autoTracksAppliedForCurrentMedia: Boolean = false
     private var autoNextCountdownJob: Job? = null
     private var statsPollJob: Job? = null
@@ -484,8 +503,11 @@ class PlayerActivity : ComponentActivity() {
 
         val stdSubView = runCatching {
             SubtitleView(this).apply {
+                setStyle(createCinemaCaptionStyle())
                 setApplyEmbeddedStyles(true)
                 setApplyEmbeddedFontSizes(true)
+                setBottomPaddingFraction(CINEMA_SUBTITLE_BOTTOM_PADDING_FRACTION)
+                setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION)
             }
         }.onFailure { err ->
             Log.w(TAG, "SubtitleView init failed, degraded: ${err.message}", err)
@@ -659,7 +681,21 @@ class PlayerActivity : ComponentActivity() {
                     val chunks = obj.optInt("cached_chunks", 0)
                     String.format(Locale.US, "%s · %.2f MB/s · 命中 %.0f%% (%d片)", host, speedMb, hitPct, chunks)
                 }.getOrDefault("")
-                uiState.update { it.copy(proxyTelemetrySummary = summary) }
+                val ctrl = assController
+                val engineLabel = when {
+                    isCurrentSubtitleAss && ctrl?.isDegraded == false -> ctrl.activePipelineLabel
+                    SubtitleAssController.isPgsSubtitleFormat(currentSubSampleMime, currentSubCodecs) ->
+                        "RwPGS(多对象)"
+                    else -> "标准(SubtitleView)"
+                }
+                val libassSummary = ctrl?.buildLibassStatsSummary().orEmpty()
+                uiState.update {
+                    it.copy(
+                        proxyTelemetrySummary = summary,
+                        subtitleEngineLabel = engineLabel,
+                        subtitleLibassSummary = libassSummary,
+                    )
+                }
                 delay(1_200L)
             }
         }
@@ -836,6 +872,9 @@ class PlayerActivity : ComponentActivity() {
         currentAudioDecoderName = ""
         totalDroppedFrames = 0
         isCurrentSubtitleAss = false
+        currentSubSampleMime = ""
+        currentSubCodecs = ""
+        currentSubLabel = ""
         autoTracksAppliedForCurrentMedia = false
 
         val hadExistingPlayer = exoPlayer != null
@@ -1274,19 +1313,36 @@ class PlayerActivity : ComponentActivity() {
         val decMode = classifyDecoderLabel(currentAudioDecoderName)
         val audioSummary = listOf(audioMime, audioCh, decMode).filter { it.isNotBlank() }.joinToString(" · ")
 
-        val activeSubIsAss = uiState.value.subtitleTracks.any {
-            it.selected && (it.meta.contains("ssa", true) || it.meta.contains("ass", true))
-        }
+        val activeSubIsAss = SubtitleAssController.isAssSubtitleFormat(
+            sampleMimeType = currentSubSampleMime,
+            codecs = currentSubCodecs,
+            label = currentSubLabel,
+        )
         isCurrentSubtitleAss = activeSubIsAss
         updateSubtitleLayerVisibility()
         if (w > 0 && h > 0) {
             assController?.syncVideoSize(w, h)
         }
+        val ctrl = assController
+        val isPgsTrack = SubtitleAssController.isPgsSubtitleFormat(currentSubSampleMime, currentSubCodecs)
+        val engineLabel = when {
+            activeSubIsAss && ctrl?.isDegraded == false -> ctrl.activePipelineLabel
+            isPgsTrack -> "RwPGS(多对象)"
+            else -> "标准(SubtitleView)"
+        }
         val pipelineBadge = if (activeSubIsAss) {
-            assController?.activePipelineLabel ?: "ASS"
+            ctrl?.activePipelineLabel ?: "标准(SubtitleView)"
         } else {
             null
         }
+        val subTrackFormatSummary = if (currentSubSampleMime.isBlank() && currentSubCodecs.isBlank()) {
+            "未选择"
+        } else {
+            val sMime = currentSubSampleMime.ifBlank { "—" }
+            val sCodec = currentSubCodecs.ifBlank { "—" }
+            "$sMime / codecs=$sCodec"
+        }
+        val libassSummary = ctrl?.buildLibassStatsSummary().orEmpty()
 
         uiState.update {
             it.copy(
@@ -1300,6 +1356,9 @@ class PlayerActivity : ComponentActivity() {
                 videoCodecBadge = shortCodec,
                 hdrBadge = hdrBadge,
                 subtitleBadge = pipelineBadge,
+                subtitleEngineLabel = engineLabel,
+                subtitleTrackFormatSummary = subTrackFormatSummary,
+                subtitleLibassSummary = libassSummary,
                 colorSpace = colorSpace,
                 audioCodecSummary = audioSummary,
                 warningBanner = warn,
@@ -1337,6 +1396,9 @@ class PlayerActivity : ComponentActivity() {
         val rawSubOpts = mutableListOf<TrackOption>()
         var sIdx = 0
         var anySubSelected = false
+        var pickedSampleMime = ""
+        var pickedCodecs = ""
+        var pickedLabel = ""
         for (group in tracks.groups) {
             if (group.type != C.TRACK_TYPE_TEXT) continue
             for (i in 0 until group.length) {
@@ -1345,16 +1407,27 @@ class PlayerActivity : ComponentActivity() {
                 val name = fmt.label?.takeIf { it.isNotBlank() } ?: "字幕 $sIdx"
                 val lang = fmt.language?.takeIf { it.isNotBlank() } ?: ""
                 val mime = fmt.sampleMimeType.orEmpty()
-                val codec = mime.substringAfter('/')
-                val meta = listOf(lang, codec).filter { it.isNotBlank() }.joinToString(" · ")
+                val rawCodecs = fmt.codecs.orEmpty()
+                val isAssTrack = SubtitleAssController.isAssSubtitleFormat(mime, rawCodecs, name)
+                val displayCodec = when {
+                    isAssTrack && mime.equals(MimeTypes.APPLICATION_MEDIA3_CUES, ignoreCase = true) ->
+                        rawCodecs.substringAfter('/').ifBlank { "ass" }
+                    else -> mime.substringAfter('/')
+                }
+                val meta = listOf(lang, displayCodec).filter { it.isNotBlank() }.joinToString(" · ")
                 val isSelected = !textDisabled && group.isTrackSelected(i)
-                if (isSelected) anySubSelected = true
+                if (isSelected) {
+                    anySubSelected = true
+                    pickedSampleMime = mime
+                    pickedCodecs = rawCodecs
+                    pickedLabel = name
+                }
                 trackIdToSubtitleSelection[id] = group to i
                 subtitleCandidatesById[id] = SubtitleTrackCandidate(
                     id = id,
                     language = lang,
                     label = name,
-                    mimeType = mime,
+                    mimeType = if (isAssTrack) MimeTypes.TEXT_SSA else mime,
                     isExternal = fmt.id?.contains("external", true) == true ||
                         name.endsWith(".ass", true) || name.endsWith(".srt", true) ||
                         name.endsWith(".vtt", true) || name.endsWith(".ssa", true),
@@ -1372,6 +1445,9 @@ class PlayerActivity : ComponentActivity() {
                 )
             }
         }
+        currentSubSampleMime = pickedSampleMime
+        currentSubCodecs = pickedCodecs
+        currentSubLabel = pickedLabel
 
         val subOpts = listOf(
             TrackOption(id = "off", label = "关闭字幕", selected = textDisabled || !anySubSelected),

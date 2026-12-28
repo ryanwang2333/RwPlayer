@@ -26,9 +26,9 @@ class Step1UnitTest {
         assertEquals(96, PlayerActivity.resolveBufferMb("standard"))
         assertEquals(128, PlayerActivity.resolveBufferMb("high"))
 
-        assertEquals(20, SubtitleAssController.cacheSizeMbForTier("low"))
-        assertEquals(24, SubtitleAssController.cacheSizeMbForTier("standard"))
-        assertEquals(32, SubtitleAssController.cacheSizeMbForTier("high"))
+        assertEquals(64, SubtitleAssController.cacheSizeMbForTier("low"))
+        assertEquals(96, SubtitleAssController.cacheSizeMbForTier("standard"))
+        assertEquals(128, SubtitleAssController.cacheSizeMbForTier("high"))
 
         assertEquals(
             io.github.peerless2012.ass.media.type.AssRenderType.OVERLAY_CANVAS,
@@ -39,14 +39,26 @@ class Step1UnitTest {
             SubtitleAssController.resolvePreferredRenderType(sdkInt = 29),
         )
 
-        // Builtin lowercase font MIME returns false (handled by AssMatroskaExtractor directly)
-        assertEquals(false, SubtitleAssController.isExtraFontAttachment("a.ttf", "font/ttf"))
-        // Missing / uppercase / octet-stream font attachments are rescued
-        assertEquals(true, SubtitleAssController.isExtraFontAttachment("a.otf", "application/x-font-opentype"))
-        assertEquals(true, SubtitleAssController.isExtraFontAttachment("a.ttc", "font/collection"))
-        assertEquals(true, SubtitleAssController.isExtraFontAttachment("a.ttf", "Font/TTF"))
-        assertEquals(true, SubtitleAssController.isExtraFontAttachment("CJK.ttc", "application/octet-stream"))
-        assertEquals(false, SubtitleAssController.isExtraFontAttachment("cover.jpg", "image/jpeg"))
+        assertEquals(true, SubtitleAssController.isFontAttachment("a.ttf", "font/ttf"))
+        assertEquals(true, SubtitleAssController.isFontAttachment("a.otf", "application/x-font-otf"))
+        assertEquals(true, SubtitleAssController.isFontAttachment("a.ttc", "font/collection"))
+        assertEquals(true, SubtitleAssController.isFontAttachment("a.ttf", "Font/TTF"))
+        assertEquals(true, SubtitleAssController.isFontAttachment("CJK.ttc", "application/octet-stream"))
+        assertEquals(false, SubtitleAssController.isFontAttachment("cover.jpg", "image/jpeg"))
+
+        // Transcoded Media3 cues keep real ASS/SSA MIME in codecs field
+        assertEquals(true, SubtitleAssController.isAssSubtitleFormat("text/x-ssa", null, null))
+        assertEquals(
+            true,
+            SubtitleAssController.isAssSubtitleFormat("application/x-media3-cues", "text/x-ssa", "简英双语"),
+        )
+        assertEquals(true, SubtitleAssController.isAssSubtitleFormat("application/x-subrip", null, "movie.zh.ass"))
+        assertEquals(false, SubtitleAssController.isAssSubtitleFormat("application/x-media3-cues", "text/vtt", "en"))
+        assertEquals(false, SubtitleAssController.isAssSubtitleFormat("application/x-subrip", "", "zh.srt"))
+
+        assertEquals(true, SubtitleAssController.isPgsSubtitleFormat("application/pgs", null))
+        assertEquals(true, SubtitleAssController.isPgsSubtitleFormat("application/x-media3-cues", "application/pgs"))
+        assertEquals(false, SubtitleAssController.isPgsSubtitleFormat("application/x-media3-cues", "application/x-subrip"))
     }
 
     @Test

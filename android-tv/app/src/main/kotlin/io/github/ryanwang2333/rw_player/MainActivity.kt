@@ -173,7 +173,8 @@ class MainActivity : ComponentActivity() {
         val initialSettings = settingsRepository.load()
         val initialCachedCatalog = catalogRepository.loadCachedCatalog()
         currentCacheTierOverride = initialSettings.cacheTierOverride
-        io.github.ryanwang2333.rw_player.player.SubtitleAssController.prewarmSystemFontsAsync(
+        io.github.ryanwang2333.rw_player.player.SubtitleAssController.prewarmFontsAsync(
+            this,
             AppSettings.resolveEffectiveMemoryTier(memoryTier, currentCacheTierOverride),
         )
 

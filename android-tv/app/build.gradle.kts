@@ -58,8 +58,8 @@ android {
         applicationId = "io.github.ryanwang2333.rw_player"
         minSdk = 24
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.3.3-tv"
+        versionCode = 7
+        versionName = "0.3.5-tv"
 
         ndk {
             // 严格仅保留双 ABI，严禁混入 x86 / x86_64
@@ -170,7 +170,7 @@ dependencies {
     implementation("androidx.media3:media3-session:$media3Version")
     implementation("androidx.media3:media3-datasource:$media3Version")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
-    implementation("io.github.peerless2012:ass-media:0.5.1")
+    implementation("io.github.peerless2012:ass-media:0.6.0-rc01")
 
     // 单元测试
     testImplementation("junit:junit:4.13.2")
