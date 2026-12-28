@@ -103,6 +103,12 @@ class SubtitleAssController(
             "application/x-font-truetype",
         )
 
+        val LOCAL_PROXY_HTTP_HEADERS: Map<String, String> = mapOf(
+            // 本地回环代理禁用 HTTP/1.1 Keep-Alive，规避 Android DefaultHttpDataSource
+            // 在自动连播切集或 MKV 尾寻址时复用半开 socket 抛出无 message 的 EOFException。
+            "Connection" to "close",
+        )
+
         /**
          * 判断 MKV 附件是否为 `ass-media:0.5.1` 内置白名单漏掉的字体文件
          * （含大写 MIME、缺失 MIME 与 `application/octet-stream` + 字体后缀）。
@@ -328,6 +334,7 @@ class SubtitleAssController(
             .setReadTimeoutMs(30_000)
             .setAllowCrossProtocolRedirects(true)
             .setUserAgent("RwPlayer-TV/Media3")
+            .setDefaultRequestProperties(LOCAL_PROXY_HTTP_HEADERS)
         val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
         val fallbackExtractors = DefaultExtractorsFactory()
         val handler = assHandler

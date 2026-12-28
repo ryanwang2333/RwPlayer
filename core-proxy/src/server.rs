@@ -234,6 +234,9 @@ async fn stream_get_inner(
 
     let headers = resp.headers_mut();
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    // 对本地流媒体响应显式关闭 keep-alive，避免客户端（如 Android DefaultHttpDataSource）
+    // 在切集或尾寻址后复用半开连接触发无 message 的 EOFException。
+    headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
     if let Ok(v) = HeaderValue::from_str(&content_length.to_string()) {
         headers.insert(header::CONTENT_LENGTH, v);
     }
@@ -369,6 +372,12 @@ mod tests {
         let url = format!("http://{proxy_addr}/stream/tok123/{media_id}/American%20Psycho%20(2000).mkv");
         let resp = reqwest::Client::new().get(&url).send().await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CONNECTION)
+                .and_then(|v| v.to_str().ok()),
+            Some("close")
+        );
         assert_eq!(resp.bytes().await.unwrap().as_ref(), b"MKV!");
         shutdown.cancel();
     }

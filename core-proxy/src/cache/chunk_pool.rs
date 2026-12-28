@@ -145,6 +145,17 @@ impl ChunkPool {
         let guard = self.inner.lock().await;
         guard.ready.contains_key(key) || guard.in_flight.contains_key(key)
     }
+
+    /// 切换活跃播放媒体时，解除其他历史媒体的首尾 `pinned` 标志，
+    /// 避免连续自动连播多集后永久钉住的分片挤满缓存池。
+    pub async fn unpin_other_media(&self, active_media_id: &str) {
+        let mut guard = self.inner.lock().await;
+        for (key, entry) in guard.ready.iter_mut() {
+            if key.media_id != active_media_id && entry.pinned {
+                entry.pinned = false;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -174,5 +185,31 @@ mod tests {
         assert!(matches!(pool.lookup_or_claim(k0).await, ChunkLookup::Hit(_)));
         assert!(matches!(pool.lookup_or_claim(k2).await, ChunkLookup::Hit(_)));
         assert!(matches!(pool.lookup_or_claim(k1).await, ChunkLookup::Miss(_)));
+    }
+
+    #[tokio::test]
+    async fn unpin_other_media_allows_eviction_across_episodes() {
+        let telemetry = Arc::new(TelemetryStore::new());
+        let pool = ChunkPool::new(16, telemetry);
+
+        let ep1_head = ChunkKey { media_id: "ep1".into(), chunk_index: 0 };
+        let ep1_tail = ChunkKey { media_id: "ep1".into(), chunk_index: 9 };
+        let ep2_head = ChunkKey { media_id: "ep2".into(), chunk_index: 0 };
+
+        if let ChunkLookup::Miss(tx) = pool.lookup_or_claim(ep1_head.clone()).await {
+            pool.complete_success(ep1_head.clone(), Bytes::from(vec![1u8; 8]), true, tx).await;
+        }
+        if let ChunkLookup::Miss(tx) = pool.lookup_or_claim(ep1_tail.clone()).await {
+            pool.complete_success(ep1_tail.clone(), Bytes::from(vec![2u8; 8]), true, tx).await;
+        }
+
+        // 切到 ep2 后解除 ep1 首尾 pin，ep2_head 写入时应淘汰最久未用的 ep1_head
+        pool.unpin_other_media("ep2").await;
+        if let ChunkLookup::Miss(tx) = pool.lookup_or_claim(ep2_head.clone()).await {
+            pool.complete_success(ep2_head.clone(), Bytes::from(vec![3u8; 8]), true, tx).await;
+        }
+
+        assert!(matches!(pool.lookup_or_claim(ep2_head).await, ChunkLookup::Hit(_)));
+        assert!(matches!(pool.lookup_or_claim(ep1_head).await, ChunkLookup::Miss(_)));
     }
 }

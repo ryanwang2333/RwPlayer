@@ -108,6 +108,7 @@ impl ChunkScheduler {
         chunk_index: u64,
         file_size: u64,
     ) -> ProxyResult<Bytes> {
+        self.chunk_pool.unpin_other_media(media_id).await;
         let cancel = self.update_prefetch_window(media_id, chunk_index).await;
 
         let data = self

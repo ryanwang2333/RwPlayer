@@ -162,6 +162,37 @@ class PlayerActivity : ComponentActivity() {
 
         fun resolveBufferMb(memoryTier: String): Int =
             resolveTargetBufferBytes(memoryTier) / (1024 * 1024)
+
+        /** 判定是否为网络/IO 类播放错误（此类错误不应盲目触发 ASS 管线永久降级）。 */
+        fun isIoPlaybackError(errorCode: Int): Boolean = errorCode in setOf(
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+            PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+        )
+
+        /**
+         * 播放错误自动恢复策略（纯 JVM 可测）：
+         * - IO 错误：优先保留当前字幕管线做最多 1 次瞬态重试（返回 `"retry_io"`），避免把正常的 ASS 误降级；
+         * - 非 IO 错误且 ASS 管线仍处于启用态：触发一次标准模式绕过降级（返回 `"bypass_ass"`）；
+         * - 其余情况直接透出错误界面（返回 `"show_error"`）。
+         */
+        fun resolveErrorRetryAction(
+            errorCode: Int,
+            ioRetryCount: Int,
+            assBypassed: Boolean,
+            forceStandardMode: Boolean,
+            assActive: Boolean,
+        ): String = when {
+            isIoPlaybackError(errorCode) && ioRetryCount < 1 -> "retry_io"
+            !isIoPlaybackError(errorCode) && !assBypassed && !forceStandardMode && assActive -> "bypass_ass"
+            else -> "show_error"
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -212,6 +243,7 @@ class PlayerActivity : ComponentActivity() {
     private var currentErrorCode: String? = null
     private var currentErrorMessage: String? = null
     private var assBypassed: Boolean = false
+    private var ioRetryCount: Int = 0
     private var hasClosed: Boolean = false
     private var wasPlayingBeforePause: Boolean = false
     private var isCurrentSubtitleAss: Boolean = false
@@ -536,6 +568,7 @@ class PlayerActivity : ComponentActivity() {
                         onCancelAutoPlayNext = { cancelAutoNextCountdown() },
                         onOpenExternal = { openInExternalPlayer() },
                         onRetry = {
+                            ioRetryCount = 0
                             val resumeAt = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: startPositionMs
                             initPlayer(forceStandardMode = assBypassed, resumePositionMs = resumeAt)
                         },
@@ -693,25 +726,27 @@ class PlayerActivity : ComponentActivity() {
         uiState.update { it.copy(statusHint = "正在切换分集...") }
         activityScope.launch {
             try {
-                val streamRes = coordinator.registerStreamUrl(
+                // 先解析同目录字幕并触发必要的 Token 刷新，确保后续注册主视频流时使用最新有效 Token
+                val subRes = coordinator.resolveMatchingSubtitlesWithToken(
                     memoryTier = memoryTier,
                     settings = settings,
+                    videoFilePath = target.filePath,
+                )
+                val effectiveSettings = subRes.refreshedToken?.takeIf { it.isNotBlank() }?.let { tok ->
+                    val updated = settings.copy(token = tok)
+                    settingsSnapshot = updated
+                    runCatching { SettingsRepository(this@PlayerActivity).save(updated) }
+                    updated
+                } ?: settings
+                val streamRes = coordinator.registerStreamUrl(
+                    memoryTier = memoryTier,
+                    settings = effectiveSettings,
                     filePath = target.filePath,
                     knownSize = target.sizeBytes,
                 )
                 val streamUrl = streamRes.getOrElse { err ->
                     uiState.update { it.copy(statusHint = "切集失败：${err.message.orEmpty()}") }
                     return@launch
-                }
-                val subRes = coordinator.resolveMatchingSubtitlesWithToken(
-                    memoryTier = memoryTier,
-                    settings = settings,
-                    videoFilePath = target.filePath,
-                )
-                subRes.refreshedToken?.takeIf { it.isNotBlank() }?.let { tok ->
-                    val updated = settings.copy(token = tok)
-                    settingsSnapshot = updated
-                    runCatching { SettingsRepository(this@PlayerActivity).save(updated) }
                 }
                 if (hasClosed) return@launch
                 playlistIndex = nextIdx
@@ -720,8 +755,9 @@ class PlayerActivity : ComponentActivity() {
                 mediaSubtitle = target.subtitle
                 mediaPath = target.filePath
                 externalSubtitlesJson = subRes.subtitlesJson
-                // 切集重置 ASS 绕过标志，恢复高规格字幕优先尝试
+                // 切集重置 ASS 绕过与 IO 重试计数，恢复高规格字幕优先尝试
                 assBypassed = false
+                ioRetryCount = 0
                 val savedRec = userLibraryRepo?.getProgress(target.filePath)
                 startPositionMs = if (savedRec != null && savedRec.isResumable) savedRec.positionMs else 0L
 
@@ -1022,19 +1058,46 @@ class PlayerActivity : ComponentActivity() {
                 }
                 Log.e(TAG, "onPlayerError code=${error.errorCodeName}: $detail", error)
 
-                if (!assBypassed && !forceStandardMode && assController?.isDegraded == false) {
-                    assBypassed = true
-                    PlayerBridge.emitWarning(
-                        mediaPath,
-                        "ASS 管线异常（${error.errorCodeName}），已自动切换标准模式重试",
-                    )
-                    val retryPos = player.currentPosition.coerceAtLeast(0L)
-                    mainHandler.post {
-                        if (!hasClosed) {
-                            initPlayer(forceStandardMode = true, resumePositionMs = retryPos)
-                        }
+                val action = resolveErrorRetryAction(
+                    errorCode = error.errorCode,
+                    ioRetryCount = ioRetryCount,
+                    assBypassed = assBypassed,
+                    forceStandardMode = forceStandardMode,
+                    assActive = assController?.isDegraded == false,
+                )
+                val retryPos = if (player.duration != C.TIME_UNSET && player.duration > 0L) {
+                    player.currentPosition.coerceAtLeast(0L)
+                } else {
+                    startPositionMs
+                }
+                when (action) {
+                    "retry_io" -> {
+                        ioRetryCount++
+                        PlayerBridge.emitWarning(
+                            mediaPath,
+                            "流读取异常（${error.errorCodeName}），正在保留字幕管线自动重试（$ioRetryCount/1）",
+                        )
+                        uiState.update { it.copy(statusHint = "连接中断，正在重试...") }
+                        mainHandler.postDelayed({
+                            if (!hasClosed) {
+                                initPlayer(forceStandardMode = forceStandardMode, resumePositionMs = retryPos)
+                            }
+                        }, 300L)
+                        return
                     }
-                    return
+                    "bypass_ass" -> {
+                        assBypassed = true
+                        PlayerBridge.emitWarning(
+                            mediaPath,
+                            "ASS 管线异常（${error.errorCodeName}），已自动切换标准模式重试",
+                        )
+                        mainHandler.post {
+                            if (!hasClosed) {
+                                initPlayer(forceStandardMode = true, resumePositionMs = retryPos)
+                            }
+                        }
+                        return
+                    }
                 }
 
                 currentErrorCode = error.errorCodeName
@@ -1326,7 +1389,7 @@ class PlayerActivity : ComponentActivity() {
                 C.TRACK_TYPE_AUDIO -> audioCount += group.length
             }
         }
-        return "轨道探测：视频轨 $videoCount（硬/软解支持 $supportedVideo） · 音轨 $audioCount · ASS绕过=$assBypassed"
+        return "轨道探测：视频轨 $videoCount（硬/软解支持 $supportedVideo） · 音轨 $audioCount · ASS绕过=$assBypassed · IO重试=$ioRetryCount"
     }
 
     private fun selectAudioTrack(id: String) {

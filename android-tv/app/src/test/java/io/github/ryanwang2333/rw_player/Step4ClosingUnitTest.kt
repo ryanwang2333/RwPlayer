@@ -17,6 +17,9 @@ import io.github.ryanwang2333.rw_player.data.SubtitleMatcher
 import io.github.ryanwang2333.rw_player.data.SubtitleTrackCandidate
 import io.github.ryanwang2333.rw_player.data.UserLibraryLogic
 import io.github.ryanwang2333.rw_player.data.WatchProgressRecord
+import androidx.media3.common.PlaybackException
+import io.github.ryanwang2333.rw_player.player.PlayerActivity
+import io.github.ryanwang2333.rw_player.player.SubtitleAssController
 import io.github.ryanwang2333.rw_player.player.minRefreshRateScore
 import io.github.ryanwang2333.rw_player.ui.player.ControlButtonId
 import io.github.ryanwang2333.rw_player.ui.player.HudFocusTarget
@@ -238,5 +241,48 @@ class Step4ClosingUnitTest {
         assertEquals("ja", ProxySessionCoordinator.inferSubtitleLanguage("Movie.jpn.ass"))
         assertTrue(CatalogViewHelpers.naturalCompare("Ep2.mkv", "Ep10.mkv") < 0)
         assertNotNull(SubtitleMatcher.extractKeywords("简体中文特效.ass"))
+    }
+
+    @Test
+    fun localProxyDisablesKeepAliveAndIoErrorsDoNotBypassAss() {
+        assertEquals("close", SubtitleAssController.LOCAL_PROXY_HTTP_HEADERS["Connection"])
+
+        assertTrue(PlayerActivity.isIoPlaybackError(PlaybackException.ERROR_CODE_IO_UNSPECIFIED))
+        assertTrue(PlayerActivity.isIoPlaybackError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        assertFalse(PlayerActivity.isIoPlaybackError(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
+
+        // IO 错误首次只做瞬态重试（保留 ASS 管线）
+        assertEquals(
+            "retry_io",
+            PlayerActivity.resolveErrorRetryAction(
+                errorCode = PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                ioRetryCount = 0,
+                assBypassed = false,
+                forceStandardMode = false,
+                assActive = true,
+            ),
+        )
+        // IO 错误重试一次后直接报错，绝不误把 ASS 管线降级为标准模式
+        assertEquals(
+            "show_error",
+            PlayerActivity.resolveErrorRetryAction(
+                errorCode = PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                ioRetryCount = 1,
+                assBypassed = false,
+                forceStandardMode = false,
+                assActive = true,
+            ),
+        )
+        // 非 IO 错误才允许触发 ASS 绕过降级
+        assertEquals(
+            "bypass_ass",
+            PlayerActivity.resolveErrorRetryAction(
+                errorCode = PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                ioRetryCount = 0,
+                assBypassed = false,
+                forceStandardMode = false,
+                assActive = true,
+            ),
+        )
     }
 }
