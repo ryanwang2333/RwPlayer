@@ -21,10 +21,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import io.github.ryanwang2333.rw_player.CrashRecord
+import io.github.ryanwang2333.rw_player.RwCrashLog
 import io.github.ryanwang2333.rw_player.audio.AudioBridge
 import io.github.ryanwang2333.rw_player.player.PlayerActivity
 import io.github.ryanwang2333.rw_player.player.PlayerBridge
@@ -71,10 +74,12 @@ fun DiagnosticsScreen(
     onHint: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var videoUrl by remember { mutableStateOf("") }
     var subtitleUrl by remember { mutableStateOf("") }
     var proxyBusy by remember { mutableStateOf(false) }
     var diagSummary by remember { mutableStateOf("暂无活跃流遥测") }
+    var lastCrash by remember { mutableStateOf<CrashRecord?>(RwCrashLog.readLastCrash(context)) }
 
     val colState = rememberRwTvFocusColumnState(
         "hw_info",
@@ -84,6 +89,7 @@ fun DiagnosticsScreen(
         "sub_url",
         "video_actions",
         "player_diag",
+        "crash_diag",
         "clear_row",
     )
 
@@ -376,6 +382,53 @@ fun DiagnosticsScreen(
             }
         }
 
+        RwTvFocusSlot(state, "crash_diag") { nav ->
+            val crash = lastCrash
+            RwTvInfoCard(
+                title = "上次闪退崩溃记录（本地落盘）",
+                rowNav = nav,
+                accentColor = if (crash != null) RwTvColors.ErrorStrong else RwTvColors.Primary,
+                borderColor = if (crash != null) RwTvColors.ErrorStrong.copy(alpha = 0.6f) else RwTvColors.RimBorder,
+                onExitLeft = onExitLeft,
+            ) {
+                if (crash == null) {
+                    Text(
+                        text = "暂无未捕获闪退记录",
+                        color = RwTvColors.TextMuted,
+                        fontSize = 12.sp,
+                    )
+                } else {
+                    Text(
+                        text = "${crash.timestamp} · 线程 ${crash.threadName} · v${crash.appVersion}",
+                        color = RwTvColors.WarningSoft,
+                        fontSize = 12.sp,
+                        style = tabularTextStyle(FontWeight.Medium),
+                    )
+                    Text(
+                        text = crash.summary,
+                        color = RwTvColors.Error,
+                        fontSize = 13.sp,
+                        style = tabularTextStyle(FontWeight.SemiBold),
+                    )
+                    if (crash.deviceInfo.isNotBlank()) {
+                        Text(
+                            text = crash.deviceInfo,
+                            color = RwTvColors.TextMuted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    if (crash.stackTrace.isNotBlank()) {
+                        Text(
+                            text = crash.stackTrace.lineSequence().take(18).joinToString("\n"),
+                            color = RwTvColors.OnSurfaceVariant,
+                            fontSize = 11.sp,
+                            style = tabularTextStyle(FontWeight.Normal),
+                        )
+                    }
+                }
+            }
+        }
+
         RwTvFocusSlot(state, "clear_row") { nav ->
             RwTvFocusRow(rowNav = nav, policy = TvRowEntryPolicy.FirstItem) { firstReq ->
                 RwTvButton(
@@ -383,8 +436,18 @@ fun DiagnosticsScreen(
                     style = RwTvButtonStyle.SECONDARY,
                     modifier = Modifier
                         .focusRequester(firstReq)
-                        .rwHorizontalBoundary(true, true, onExitLeft = onExitLeft),
+                        .rwHorizontalBoundary(true, false, onExitLeft = onExitLeft),
                     onClick = { PlayerBridge.clearDiagnostics() },
+                )
+                RwTvButton(
+                    label = "清空闪退记录",
+                    style = RwTvButtonStyle.SECONDARY,
+                    modifier = Modifier.rwHorizontalBoundary(false, true),
+                    onClick = {
+                        RwCrashLog.clearLastCrash(context)
+                        lastCrash = null
+                        onHint("已清空本地闪退记录")
+                    },
                 )
             }
         }
