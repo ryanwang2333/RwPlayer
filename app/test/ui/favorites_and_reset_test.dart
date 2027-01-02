@@ -558,4 +558,107 @@ void main() {
       expect(resetCount, 1);
     });
   });
+
+  group('Anime movie legacy favorites & poster badge parity', () {
+    testWidgets(
+        'dedups legacy dir_path and file_path for single-file anime movie and uses posterEpisodeBadgeLabel',
+        (tester) async {
+      tester.view.physicalSize = const Size(1440, 960);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      const animeMovie = CatalogItem(
+        id: 'anime-totoro',
+        mediaType: 'anime',
+        title: '龙猫',
+        year: 1988,
+        rating: 9.2,
+        genres: ['奇幻'],
+        dirPath: '/QuarkTV/Anime/Totoro (1988)',
+        filePath: '/QuarkTV/Anime/Totoro (1988)/Totoro.mkv',
+      );
+      const animeSeries = CatalogItem(
+        id: 'anime-frieren-badge',
+        mediaType: 'anime',
+        title: '葬送的芙莉莲',
+        year: 2023,
+        rating: 9.2,
+        dirPath: '/QuarkTV/Anime/Frieren',
+        seriesStatus: 'ongoing',
+        remoteTotalEpisodes: 28,
+        episodeBadge: '更至 1 集',
+        seasons: [
+          CatalogSeason(
+            seasonNumber: 1,
+            name: '第 1 季',
+            episodes: [
+              CatalogEpisode(
+                episodeNumber: 1,
+                title: '冒险的终结',
+                filePath: '/QuarkTV/Anime/Frieren/S01E01.mkv',
+                fileName: 'S01E01.mkv',
+              ),
+            ],
+          ),
+        ],
+      );
+      const catalog = RwCatalog(items: [animeMovie, animeSeries]);
+      const favorites = [
+        // 旧协议遗留 dir_path
+        FavoriteEntry(
+          path: '/QuarkTV/Anime/Totoro (1988)',
+          name: '龙猫',
+          isDir: true,
+          addedAtEpochMs: 1000,
+        ),
+        // 新协议 file_path（应去重为同一卡片）
+        FavoriteEntry(
+          path: '/QuarkTV/Anime/Totoro (1988)/Totoro.mkv',
+          name: '龙猫',
+          isDir: false,
+          addedAtEpochMs: 2000,
+        ),
+        FavoriteEntry(
+          path: '/QuarkTV/Anime/Frieren',
+          name: '葬送的芙莉莲',
+          isDir: true,
+          addedAtEpochMs: 1500,
+        ),
+      ];
+
+      final partitioned = partitionFavoritesWithCatalog(favorites, catalog);
+      expect(
+        partitioned.media.map((e) => e.item.id).toList(),
+        ['anime-totoro', 'anime-frieren-badge'],
+      );
+      expect(partitioned.files, isEmpty);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRwTheme(RwThemeTokens.dark),
+          home: Scaffold(
+            body: FavoritesPage(
+              favorites: favorites,
+              catalog: catalog,
+              progressMap: const {},
+              onOpenDetail: (_) {},
+              onOpenFavorite: (_) async {},
+              onToggleFavorite: (_) async {},
+              onGoFiles: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // 动漫番剧使用 posterEpisodeBadgeLabel（更至 1 集），而非硬编码「共 1 集」
+      expect(find.text('更至 1 集'), findsWidgets);
+      expect(find.text('共 1 集'), findsNothing);
+      // 单文件动漫剧场版不显示集数角标，且去重后仅 1 张卡片
+      expect(find.text('龙猫'), findsOneWidget);
+    });
+  });
 }

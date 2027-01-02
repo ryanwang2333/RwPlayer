@@ -510,7 +510,7 @@ class _FavoritePosterCardState extends State<_FavoritePosterCard> {
     final bottomLeftBadge = item.isSeriesLike
         ? (widget.lastWatchedEpisode != null
             ? '已看至第 ${widget.lastWatchedEpisode} 集'
-            : (item.totalEpisodes > 0 ? '共 ${item.totalEpisodes} 集' : null))
+            : item.posterEpisodeBadgeLabel)
         : null;
 
     final hasProgress = widget.resumeRatio != null && widget.resumeRatio! > 0;
@@ -519,8 +519,8 @@ class _FavoritePosterCardState extends State<_FavoritePosterCard> {
       if (item.year != null) '${item.year}',
       if (displayGenres.isNotEmpty)
         displayGenres.first
-      else if (item.isSeriesLike && item.totalEpisodes > 0)
-        '共 ${item.totalEpisodes} 集'
+      else if (item.isSeriesLike && item.posterEpisodeBadgeLabel != null)
+        item.posterEpisodeBadgeLabel!
       else if (item.rating != null)
         '★ ${item.rating!.toStringAsFixed(1)}',
     ];

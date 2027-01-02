@@ -158,8 +158,11 @@ class CatalogItem {
     this.tmdbSeasonCounts = const {},
   });
 
-  bool get isMovie => mediaType == 'movie';
-  bool get isSeriesLike => mediaType == 'series' || mediaType == 'anime';
+  bool get isSingleVideo =>
+      seasons.isEmpty && filePath != null && filePath!.isNotEmpty;
+  bool get isMovie => mediaType == 'movie' || isSingleVideo;
+  bool get isSeriesLike =>
+      (mediaType == 'series' || mediaType == 'anime') && !isSingleVideo;
 
   int get totalEpisodes {
     var total = 0;
@@ -293,6 +296,25 @@ class CatalogItem {
   bool get favoriteIsDir {
     if (isMovie && filePath != null && filePath!.isNotEmpty) return false;
     return true;
+  }
+
+  /// 判断本地收藏记录是否对应当前条目。
+  ///
+  /// - 默认匹配 [favoritePath]；
+  /// - 对单文件动漫剧场版额外兼容旧协议遗留的独立 `dir_path` 收藏。
+  bool matchesFavorite(FavoriteEntry fav, {bool allowLegacyDirPath = true}) {
+    final normFav = LocalAppState.normalizePath(fav.path);
+    if (normFav == '/') return false;
+    final primary = favoritePath;
+    if (primary != null && normFav == primary) return true;
+    if (allowLegacyDirPath && isSingleVideo && mediaType == 'anime') {
+      final rawDir = dirPath?.trim() ?? '';
+      if (rawDir.isNotEmpty) {
+        final normDir = LocalAppState.normalizePath(rawDir);
+        if (normDir != '/' && normFav == normDir) return true;
+      }
+    }
+    return false;
   }
 
   /// 归一化后的纯中文题材列表（去重且保留原始顺序，兼容旧缓存中的英文 TMDB 标签）。

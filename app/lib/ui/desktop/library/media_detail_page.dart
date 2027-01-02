@@ -171,13 +171,8 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     return segments;
   }
 
-  bool get _isFavorited {
-    final favPath = widget.item.favoritePath;
-    if (favPath == null) return false;
-    final norm = LocalAppState.normalizePath(favPath);
-    return widget.favorites
-        .any((f) => LocalAppState.normalizePath(f.path) == norm);
-  }
+  bool get _isFavorited =>
+      widget.favorites.any(widget.item.matchesFavorite);
 
   String? _resolveAuthToken() {
     final tok = widget.catalogToken?.trim();
@@ -226,6 +221,11 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
     final hasIncompleteResume = resume != null && !resume.isCompleted;
     final favorited = _isFavorited;
     final canFavorite = item.favoritePath != null;
+    final fallbackIcon = switch (item.mediaType) {
+      'series' => Icons.tv_outlined,
+      'anime' => Icons.auto_awesome_outlined,
+      _ => Icons.movie_outlined,
+    };
 
     final String primaryCtaLabel;
     if (hasIncompleteResume) {
@@ -320,9 +320,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                                 hasPosterUrl && !backdropCachedSync,
                             fadeInDuration: const Duration(milliseconds: 250),
                             alignment: const Alignment(0, -0.3),
-                            fallbackIcon: item.isMovie
-                                ? Icons.movie_outlined
-                                : Icons.tv_outlined,
+                            fallbackIcon: fallbackIcon,
                           ),
                         ],
                       ),
@@ -444,9 +442,7 @@ class _MediaDetailPageState extends State<MediaDetailPage> {
                               url: posterUrl,
                               bearerToken: authToken,
                               authOriginUri: authOrigin,
-                              fallbackIcon: item.isMovie
-                                  ? Icons.movie_outlined
-                                  : Icons.tv_outlined,
+                              fallbackIcon: fallbackIcon,
                             ),
                           ),
                         ),

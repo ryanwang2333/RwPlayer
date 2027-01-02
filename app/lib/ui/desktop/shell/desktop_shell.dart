@@ -545,11 +545,42 @@ class _DesktopShellState extends State<DesktopShell> {
     );
     final exists = _appState.favorites
         .any((f) => LocalAppState.normalizePath(f.path) == normPath);
-    final nextFavs = exists
-        ? _appState.favorites
-            .where((f) => LocalAppState.normalizePath(f.path) != normPath)
+    final matchedAnimeMovies = exists
+        ? _catalog.items
+            .where(
+              (item) =>
+                  item.isSingleVideo &&
+                  item.mediaType == 'anime' &&
+                  item.matchesFavorite(normalizedFav),
+            )
             .toList()
+        : const <CatalogItem>[];
+    final nextFavs = exists
+        ? _appState.favorites.where((f) {
+            if (LocalAppState.normalizePath(f.path) == normPath) return false;
+            return !matchedAnimeMovies.any((item) => item.matchesFavorite(f));
+          }).toList()
         : [normalizedFav, ..._appState.favorites];
+    final nextState = _appState.copyWith(favorites: nextFavs);
+    await _vault.saveState(nextState);
+    if (mounted) setState(() => _appState = nextState);
+  }
+
+  Future<void> _toggleCatalogFavorite(CatalogItem item) async {
+    final favPath = item.favoritePath;
+    if (favPath == null) return;
+    final exists = _appState.favorites.any(item.matchesFavorite);
+    final nextFavs = exists
+        ? _appState.favorites.where((f) => !item.matchesFavorite(f)).toList()
+        : [
+            FavoriteEntry(
+              path: LocalAppState.normalizePath(favPath),
+              name: item.title,
+              isDir: item.favoriteIsDir,
+              addedAtEpochMs: DateTime.now().millisecondsSinceEpoch,
+            ),
+            ..._appState.favorites,
+          ];
     final nextState = _appState.copyWith(favorites: nextFavs);
     await _vault.saveState(nextState);
     if (mounted) setState(() => _appState = nextState);
@@ -1198,20 +1229,9 @@ class _DesktopShellState extends State<DesktopShell> {
                                       catalogOriginUri: catalogOriginUri,
                                       onBack: () =>
                                           setState(() => _detailItem = null),
-                                      onToggleFavorite: () {
-                                        final item = _detailItem!;
-                                        final favPath = item.favoritePath;
-                                        if (favPath == null) return;
-                                        _toggleFavorite(
-                                          FavoriteEntry(
-                                            path: favPath,
-                                            name: item.title,
-                                            isDir: item.favoriteIsDir,
-                                            addedAtEpochMs: DateTime.now()
-                                                .millisecondsSinceEpoch,
-                                          ),
-                                        );
-                                      },
+                                      onToggleFavorite: () => unawaited(
+                                        _toggleCatalogFavorite(_detailItem!),
+                                      ),
                                       onPlayMovie: () =>
                                           _quickPlayCatalogItem(_detailItem!),
                                       onPlayEpisode: (season, episode) =>

@@ -2241,4 +2241,192 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+      'supports single-file anime movie and ongoing anime series metadata decoupled from media_type',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 960);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final catalog = RwCatalog.fromJson({
+      'version': 1,
+      'items': [
+        {
+          'id': 'anime-movie-totoro',
+          'media_type': 'anime',
+          'title': '龙猫',
+          'year': 1988,
+          'rating': 9.2,
+          'genres': ['动画', '奇幻'],
+          'dir_path': '/动漫/龙猫 (1988)',
+          'file_path': '/动漫/龙猫 (1988)/龙猫.mkv',
+          'size_bytes': 5368709120,
+          'seasons': [],
+        },
+        {
+          'id': 'anime-tv-frieren',
+          'media_type': 'anime',
+          'title': '葬送的芙莉莲',
+          'year': 2023,
+          'rating': 9.1,
+          'genres': ['奇幻', '冒险'],
+          'dir_path': '/动漫/葬送的芙莉莲 (2023)',
+          'file_path': null,
+          'series_status': 'ongoing',
+          'total_episodes': 28,
+          'episode_badge': '更至 2 集',
+          'tmdb_season_counts': {'1': 28},
+          'seasons': [
+            {
+              'season_number': 1,
+              'name': '第 1 季',
+              'episodes': [
+                {
+                  'episode_number': 1,
+                  'title': '第 1 集',
+                  'file_path': '/动漫/葬送的芙莉莲 (2023)/S01E01.mkv',
+                  'file_name': 'S01E01.mkv',
+                },
+                {
+                  'episode_number': 2,
+                  'title': '第 2 集',
+                  'file_path': '/动漫/葬送的芙莉莲 (2023)/S01E02.mkv',
+                  'file_name': 'S01E02.mkv',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    // 两者仍归属于 anime 分区
+    expect(catalog.itemsForType('anime').length, 2);
+    expect(catalog.itemsForType('movie'), isEmpty);
+
+    final animeMovie =
+        catalog.items.firstWhere((e) => e.id == 'anime-movie-totoro');
+    expect(animeMovie.isSingleVideo, isTrue);
+    expect(animeMovie.isMovie, isTrue);
+    expect(animeMovie.isSeriesLike, isFalse);
+    expect(animeMovie.favoritePath, '/动漫/龙猫 (1988)/龙猫.mkv');
+    expect(animeMovie.favoriteIsDir, isFalse);
+
+    // 收藏兼容：新 file_path 与旧独立 dir_path 均命中；根目录与其他路径不命中
+    expect(
+      animeMovie.matchesFavorite(const FavoriteEntry(
+        path: '/动漫/龙猫 (1988)/龙猫.mkv',
+        name: '龙猫',
+        isDir: false,
+        addedAtEpochMs: 1,
+      )),
+      isTrue,
+    );
+    expect(
+      animeMovie.matchesFavorite(const FavoriteEntry(
+        path: '/动漫/龙猫 (1988)',
+        name: '龙猫',
+        isDir: true,
+        addedAtEpochMs: 1,
+      )),
+      isTrue,
+    );
+    expect(
+      animeMovie.matchesFavorite(const FavoriteEntry(
+        path: '/',
+        name: '根目录',
+        isDir: true,
+        addedAtEpochMs: 1,
+      )),
+      isFalse,
+    );
+
+    // 续播进度兼容：旧协议按视频路径保存的进度可直接命中，且 episode 为 null
+    const progressMap = {
+      '/动漫/龙猫 (1988)/龙猫.mkv': PlaybackProgress(
+        filePath: '/动漫/龙猫 (1988)/龙猫.mkv',
+        positionMs: 1200000,
+        durationMs: 5160000,
+        updatedAtEpochMs: 9999,
+      ),
+    };
+    final resume = RwCatalog.matchResumeForItem(animeMovie, progressMap);
+    expect(resume, isNotNull);
+    expect(resume!.episode, isNull);
+    expect(RwCatalog.lastWatchedEpisodeNumber(animeMovie, progressMap), isNull);
+
+    // 普通电影不兼容目录收藏，避免共享 /Movies 目录误判
+    const regularMovie = CatalogItem(
+      id: 'movie-shared',
+      mediaType: 'movie',
+      title: '沙丘',
+      dirPath: '/QuarkTV/Movies',
+      filePath: '/QuarkTV/Movies/Dune.mkv',
+    );
+    expect(
+      regularMovie.matchesFavorite(const FavoriteEntry(
+        path: '/QuarkTV/Movies',
+        name: 'Movies',
+        isDir: true,
+        addedAtEpochMs: 1,
+      )),
+      isFalse,
+    );
+
+    // 动漫番剧保留剧集形态并解析状态/角标元数据
+    final animeSeries =
+        catalog.items.firstWhere((e) => e.id == 'anime-tv-frieren');
+    expect(animeSeries.isSingleVideo, isFalse);
+    expect(animeSeries.isMovie, isFalse);
+    expect(animeSeries.isSeriesLike, isTrue);
+    expect(animeSeries.seriesStatus, 'ongoing');
+    expect(animeSeries.seriesStatusLabel, '连载中');
+    expect(animeSeries.remoteTotalEpisodes, 28);
+    expect(animeSeries.posterEpisodeBadgeLabel, '更至 2 集');
+    expect(animeSeries.detailEpisodeCountLabel, '更至 2 / 28 集');
+    expect(animeSeries.tmdbSeasonCounts, {1: 28});
+
+    // 详情页渲染单文件动漫剧场版：无选集栏、有文件路径与体积、旧 dir_path 收藏识别为已收藏、动漫占位图标
+    var playMovieCalled = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRwTheme(RwThemeTokens.dark),
+        home: Scaffold(
+          body: MediaDetailPage(
+            item: animeMovie,
+            catalog: catalog,
+            progressMap: progressMap,
+            favorites: const [
+              FavoriteEntry(
+                path: '/动漫/龙猫 (1988)',
+                name: '龙猫',
+                isDir: true,
+                addedAtEpochMs: 100,
+              ),
+            ],
+            onBack: () {},
+            onToggleFavorite: () {},
+            onPlayMovie: () => playMovieCalled++,
+            onPlayEpisode: (_, _) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('选集'), findsNothing);
+    expect(find.text('/动漫/龙猫 (1988)/龙猫.mkv'), findsOneWidget);
+    expect(find.textContaining('5.0 GB'), findsWidgets);
+    expect(find.text('继续观看'), findsOneWidget);
+    expect(find.text('已收藏'), findsOneWidget);
+    expect(find.byIcon(Icons.auto_awesome_outlined), findsWidgets);
+
+    await tester.tap(find.text('继续观看'));
+    await tester.pump();
+    expect(playMovieCalled, 1);
+  });
 }
